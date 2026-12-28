@@ -44,7 +44,7 @@ jobs:
           if-no-files-found: error
 
   test:
-    runs-on: windows-2025
+    runs-on: ${{ matrix.os || 'windows-2025' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -53,6 +53,8 @@ jobs:
           - { name: app, args: app/bloodify app/wire }
           - { name: spotify, args: librespot soloist }
           - { name: sound, args: sound }
+          # Its AAC decoder is another one.
+          - { name: sound on 2022, args: sound, os: windows-2022 }
           - { name: vorbis, args: vorbis }
           # Not `visuals` as a whole: the tests for Metal can't be linked here.
           - { name: visuals, args: visuals/ear_tests.blood visuals/flash_tests.blood visuals/visual_tests.blood visuals/hlsl.blood visuals/d3d --timeout 300 }
@@ -61,7 +63,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/windows-tools
       # The sound tests compare with what ffmpeg reads and writes.
-      - if: matrix.name == 'sound'
+      - if: matrix.args == 'sound'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
