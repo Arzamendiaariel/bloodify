@@ -29,6 +29,7 @@
 #define KEEP 65536   // frames of the file at hand
 #define PIECE 4096   // frames decoded at once by dr_libs
 #define RUN_UP 8192  // read again and thrown away after a jump, so that the decoder has settled
+#define SETTLE 4096  // of these, what is never handed out: the first piece after a jump is not the file's sound yet
 
 struct sm_file {
     IMFSourceReader *reader; // one of these three
@@ -43,6 +44,9 @@ struct sm_file {
     // The file's frames `from` to `from + count`, already stereo; the next that is decoded comes behind them.
     float *kept;
     int64_t from, count;
+    // Where Windows said the last piece belongs, and what to add to that. With AAC some Windows are 1024 frames early or late.
+    int64_t said, shift;
+    int64_t good; // what lies before is from a decoder that had not settled
     bool ended;
     // Only when the file has another rate than ours: `up` filters of `2 * half` numbers, one for each place between frames.
     int64_t up, down, half;
@@ -191,6 +195,8 @@ static HRESULT set_up_dr(struct sm_file *f, struct sm_file_info *info) {
     return f->raw ? S_OK : E_OUTOFMEMORY;
 }
 
+static HRESULT more(struct sm_file *f, bool jumped);
+
 static HRESULT set_up(struct sm_file *f, struct sm_file_info *info) {
     uint32_t mask = 0;
     HRESULT e = f->reader ? set_up_windows(f, info, &mask) : set_up_dr(f, info);
@@ -200,6 +206,11 @@ static HRESULT set_up(struct sm_file *f, struct sm_file_info *info) {
     if (f->rate != RATE && !plan_filter(f)) return E_OUTOFMEMORY;
     f->kept = malloc(KEEP * 2 * sizeof(float));
     if (!f->kept) return E_OUTOFMEMORY;
+    // The second piece shows how far off Windows' places are. What can't be read is told by the first read.
+    if (f->reader && SUCCEEDED(more(f, false)) && !f->ended) {
+        int64_t there = f->from + f->count;
+        if (SUCCEEDED(more(f, false)) && f->from + f->count > there) f->shift = there - f->said;
+    }
     info->frames = (uint64_t)f->length;
     info->rate = (double)f->rate;
     info->channels = f->channels;
@@ -312,7 +323,8 @@ static HRESULT more(struct sm_file *f, bool jumped) {
     e = IMFSample_ConvertToContiguousBuffer(s, &b);
     if (SUCCEEDED(e)) e = IMFMediaBuffer_Lock(b, &p, NULL, &len);
     if (SUCCEEDED(e)) {
-        if (jumped) { f->from = (int64_t)((double)when * (double)f->rate / 1e7 + 0.5); f->count = 0; }
+        f->said = (int64_t)((double)when * (double)f->rate / 1e7 + 0.5);
+        if (jumped) { f->from = f->said + f->shift; f->count = 0; }
         e = keep(f, p, len);
         IMFMediaBuffer_Unlock(b);
     }
@@ -325,7 +337,7 @@ static HRESULT jump(struct sm_file *f, int64_t to) {
     if (!f->reader) {
         f->ended = false;
         f->count = 0;
-        f->from = to;
+        f->from = f->good = to;
         return (f->mp3 ? drmp3_seek_to_pcm_frame(f->mp3, (drmp3_uint64)to) : drflac_seek_to_pcm_frame(f->flac, (drflac_uint64)to)) ? S_OK : MF_E_INVALID_POSITION;
     }
     for (int64_t back = RUN_UP;; back *= 8) {
@@ -338,9 +350,11 @@ static HRESULT jump(struct sm_file *f, int64_t to) {
         f->ended = false;
         f->count = 0;
         f->from = from;
-        while (SUCCEEDED(e) && !f->count && !f->ended) e = more(f, true);
+        // The start is the start, whatever Windows says.
+        while (SUCCEEDED(e) && !f->count && !f->ended) e = more(f, from > 0);
+        f->good = from > 0 ? f->from + SETTLE : 0;
         // It may land behind the place it was sent to: then from further back.
-        if (FAILED(e) || f->from <= to || from == 0) return e;
+        if (FAILED(e) || f->good <= to || from == 0) return e;
     }
 }
 
@@ -349,7 +363,7 @@ static HRESULT have(struct sm_file *f, int64_t a, int64_t b) {
     if (a < 0) a = 0;
     if (b > f->native_frames) b = f->native_frames;
     HRESULT e = S_OK;
-    if (a < b && (a < f->from || a > f->from + f->count + RUN_UP * 4)) e = jump(f, a);
+    if (a < b && (a < f->from || a < f->good || a > f->from + f->count + RUN_UP * 4)) e = jump(f, a);
     while (SUCCEEDED(e) && !f->ended && f->from + f->count < b) e = more(f, false);
     return e;
 }
