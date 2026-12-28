@@ -328,6 +328,8 @@ static HRESULT jump(struct sm_file *f, int64_t to) {
         f->from = to;
         return (f->mp3 ? drmp3_seek_to_pcm_frame(f->mp3, (drmp3_uint64)to) : drflac_seek_to_pcm_frame(f->flac, (drflac_uint64)to)) ? S_OK : MF_E_INVALID_POSITION;
     }
+    // Sent elsewhere between a file's last piece and the word that it was the last, Windows waits for ever: so hear it out first.
+    while (!f->ended && f->from + f->count + RUN_UP > f->native_frames && SUCCEEDED(more(f, false))) {}
     for (int64_t back = RUN_UP;; back *= 8) {
         int64_t from = to > back ? to - back : 0;
         PROPVARIANT v;
