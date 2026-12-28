@@ -33,6 +33,24 @@ $b = [IO.File]::ReadAllBytes($exe)
 $b[[BitConverter]::ToInt32($b, 0x3C) + 0x5C] = 2
 [IO.File]::WriteAllBytes($exe, $b)
 
+# Its icon, inside the program: the taskbar and Explorer look for it there while it doesn't run. An icon file is a list of
+# pictures; in a program each has a number, and the list names them by it.
+Add-Type -Namespace Win -Name Res -MemberDefinition @'
+[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr BeginUpdateResource(string file, bool clear);
+[DllImport("kernel32", SetLastError = true)] public static extern bool UpdateResource(IntPtr h, IntPtr type, IntPtr name, ushort lang, byte[] data, int size);
+[DllImport("kernel32", SetLastError = true)] public static extern bool EndUpdateResource(IntPtr h, bool discard);
+'@
+$ico = [IO.File]::ReadAllBytes("$PWD\app\bloodify\win\icon.ico")
+$h = [Win.Res]::BeginUpdateResource($exe, $false)
+[byte[]]$list = $ico[0..5]; $good = $h -ne [IntPtr]::Zero
+for ($i = 1; $i -le [BitConverter]::ToUInt16($ico, 4); $i++) {
+    $e = 6 + 16 * ($i - 1); $size = [BitConverter]::ToInt32($ico, $e + 8); $at = [BitConverter]::ToInt32($ico, $e + 12)
+    $good = $good -and [Win.Res]::UpdateResource($h, 3, $i, 0, $ico[$at..($at + $size - 1)], $size)
+    $list += $ico[$e..($e + 11)] + [BitConverter]::GetBytes([uint16]$i)
+}
+$good = $good -and [Win.Res]::UpdateResource($h, 14, 1, 0, $list, $list.Length)
+if (-not ([Win.Res]::EndUpdateResource($h, -not $good) -and $good)) { throw 'The icon does not get into the program.' }
+
 Copy-Item app\bloodify\fonts\*.ttf, app\bloodify\fonts\*.txt "$new\fonts"
 Copy-Item app\bloodify\win\icon.ico $new
 $utf8 = New-Object Text.UTF8Encoding $false
