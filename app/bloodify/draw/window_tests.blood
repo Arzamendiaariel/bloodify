@@ -535,6 +535,14 @@ test "a song that Soloist begins stays mute" {
     assert loud == 0.0
 }
 
+test "no trouble names a Mac on Windows" {
+    if !(std.os.target() is .Windows) { return }
+    let said: Vec<str> = [say_error(.Keychain { doing: "reading the sign-in", status: 5 }), say_error(.System { doing: "reading the clock", why: "it stood still" })]
+    for e in [sound.Error.NotSound, sound.Error.Damaged { code: 5 }, sound.Error.NoSpeaker { code: 5 }] { said.push(e.message()) }
+    assert said[0] == "Windows failed while reading the sign-in (status 5)."
+    for t in said { assert !t.contains("Mac") && !t.contains("mac") && !t.contains("Keychain") }
+}
+
 test "the clock ticks only where it is seen" {
     let s = State {}
     assert s.tick_ms(false) == 0
