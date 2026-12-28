@@ -128,6 +128,7 @@ It does what it does on the Mac, with Ctrl for ⌘ and F11 for full screen. Some
 - The sign-in and Soloist's key are in `%LOCALAPPDATA%\Bloodify`, enciphered for your Windows account; so is everything else it keeps.
 - Songs from folders: MP3, AAC and ALAC (`.m4a`), FLAC and WAV; not `.aac`, AIFF and CAF.
 - Soloist needs no permission to be heard. While Bloodify plays its sound, Windows' volume mixer has it at nearly nothing: that is meant so.
+- There is no menu bar, and closing the window ends Bloodify: the music doesn't go on without it.
 - On battery the visualizer is drawn by the graphics chip of the screen it is on, so that a laptop's strong one can sleep.
 
 Measured on a laptop with an i7-12700H and an RTX 3060, in a real window: about 1 % of one core while playing, 5 % with the visualizer at 1904 × 1041, and 92 and 194 MB of memory.
