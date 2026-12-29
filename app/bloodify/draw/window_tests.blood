@@ -574,3 +574,18 @@ test "the arrow keys go through what was searched before, and Enter takes one" {
     r.turn(look, .Key { key: .Enter })
     assert r.s.query == "nu delhi" && (r.s.place is .Search)
 }
+
+test "a song that is paused while it loads has all the time it needs" {
+    let (s, cmds) = (pretend_state(), ui.Cmds.new<Msg>())
+    s.play.on = true
+    s.play.loading = true
+    s.play.waited = 0
+    on(mut s, .Toggle, mut cmds)
+    s.orders = []
+    for _ in 0..40 { on(mut s, .Waited, mut cmds) }
+    assert s.orders.is_empty() && (s.halt is .None)
+    // Once it is to play it is waited for as before.
+    on(mut s, .Toggle, mut cmds)
+    for _ in 0..40 { on(mut s, .Waited, mut cmds) }
+    assert s.halt is .Some(_)
+}

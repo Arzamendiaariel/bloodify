@@ -198,7 +198,8 @@ const WAIT_MOST: u64 = 30
 pub const WAIT_LONG: u64 = 3
 
 fn State.waited(mut s: State) {
-    if !s.play.loading { return }
+    // Paused, nothing begins, however long it takes.
+    if !s.play.loading || !s.play.on { return }
     s.play.waited += 1
     if s.play.waited < WAIT_MOST { return }
     s.orders.push(.Stop)
