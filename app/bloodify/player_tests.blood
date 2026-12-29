@@ -160,3 +160,25 @@ test "a song made ready ahead waits without a sound, and plays from its place in
         b.end()
     }
 }
+
+test "whoever skips fast asks Spotify only for the song they stop at, and the one after it" {
+    provide { std.sys.Host, sound.Mac, librespot.MacCalls, librespot.Web.Mac, librespot.Disk.None, librespot.Journal.Quiet } {
+        let b = bench()
+        // The first is asked for at once.
+        b.say(.Play { ticket: 1, uri: "spotify:track:s1", from_ms: 0, paused: false })
+        b.say(.Ready { ticket: 2, uri: "spotify:track:s2" })
+        assert b.errands.len() == 2
+        for i in 2u64..9 {
+            b.say(.Play { ticket: i * 2, uri: "spotify:track:s$i", from_ms: 0, paused: false })
+            b.say(.Ready { ticket: i * 2 + 1, uri: "spotify:track:s${i + 1}" })
+            b.run(20)
+        }
+        assert b.errands.len() == 2 && b.deck.nap() <= CALM
+        std.sys.Clock.sleep(std.time.millis(370))
+        b.run(10)
+        let asked: Vec<str> = []
+        while std.Result.ok(b.errands.try_recv()) is .Some(m) { if m is .Errand(.Open(u)) { asked.push(u.clone()) } }
+        assert asked == ["spotify:track:s1", "spotify:track:s2", "spotify:track:s8", "spotify:track:s9"]
+        b.end()
+    }
+}

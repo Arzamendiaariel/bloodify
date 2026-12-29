@@ -102,6 +102,11 @@ priv struct Parked { uri: str, song: librespot.Song }
 /// Spotify sends it, about 10 MB; of the samples only what the speaker takes next is there.
 const PARKED_MOST: u64 = 2
 
+/// Two songs chosen within `FAST` are skipping; `CALM` after the last of them it is over. Spotify refuses keys for a while
+/// to someone who asks for one after the other.
+const FAST: u64 = 700_000_000
+const CALM: u64 = 350_000_000
+
 pub linear struct Deck {
     priv speaker: Option<sound.Speaker>
     /// Without a device: a test pulls the samples.
@@ -118,6 +123,9 @@ pub linear struct Deck {
     priv primed: Option<(str, u64)>
     priv parked: Vec<Parked>
     priv asked: Vec<str>
+    /// When a song was last chosen, and until when none is asked for: whoever skips fast gets the one they stop at.
+    priv chosen_at: u64
+    priv calm_at: u64
     priv piece: Vec<u8>
     priv block: Vec<f32>
     priv sent: u64
@@ -149,7 +157,7 @@ pub fn Deck.new(silent: bool) -> Deck {
     let eq = sound.Eq.new()
     eq.settle()
     Deck {
-        speaker: .None, silent, pulled: [], eq, volume: 0.35, gain: 1.0, reel: .None, want: .None, next: .None, primed: .None, parked: [], asked: [], piece: Vec.filled(16_384, 0), block: [], sent: 0,
+        speaker: .None, silent, pulled: [], eq, volume: 0.35, gain: 1.0, reel: .None, want: .None, next: .None, primed: .None, parked: [], asked: [], chosen_at: 0, calm_at: 0, piece: Vec.filled(16_384, 0), block: [], sent: 0,
         written: 0, began: 0, base: 0, heard_ticket: 0, follows: .None, playing: false, started: false, since: 0, thin: false, turn: 1, nth: 0, done: false, tend_at: 0, tend_next_at: 0, took_ms: 0, opening: 0, speaker_ms: 0,
     }
 }
@@ -199,6 +207,8 @@ priv fn Deck.hush(mut d: Deck, ring: std.sync.Mutex<Ring>) needs { sound.Mac } {
     d.began = 0
     d.follows = .None
     d.started = false
+    // The next song's start has a clock of its own.
+    d.opening = 0
     d.done = false
     d.turn += 1
     ring.with { mut r => r.anew(d.turn) }
@@ -303,6 +313,9 @@ priv fn Deck.obey(mut d: Deck, o: Order, ring: std.sync.Mutex<Ring>, errands: st
             d.hush(ring)
             d.next = .None
             d.playing = !paused
+            let t = std.sys.Clock.now()
+            d.calm_at = if ticket != 0 && d.chosen_at > 0 && t - d.chosen_at < FAST { t + CALM } else { 0 }
+            if ticket != 0 { d.chosen_at = t }
             let w = Wanted { ticket, uri: uri.clone(), from_ms, paused, since: std.sys.Clock.now() }
             // The same song again needs no opening.
             let same = if d.reel is .Some(r) { r.uri == uri && !r.song.is_empty() } else { false }
@@ -322,12 +335,12 @@ priv fn Deck.obey(mut d: Deck, o: Order, ring: std.sync.Mutex<Ring>, errands: st
             d.base = from_ms * 441 / 10
             if !song.is_empty() || uri.starts_with("file:") { d.begin(w, song, ring, told) } else {
                 d.want = .Some(w)
-                d.ask(uri, errands)
+                if d.calm_at == 0 { d.ask(uri, errands) }
             }
         }
         .Ready { ticket, uri } => {
             d.next = .Some((ticket, uri.clone()))
-            d.ask(uri, errands)
+            if d.calm_at == 0 { d.ask(uri, errands) }
         }
         .NoNext => d.next = .None
         .Pause => {
@@ -336,6 +349,8 @@ priv fn Deck.obey(mut d: Deck, o: Order, ring: std.sync.Mutex<Ring>, errands: st
         }
         .Resume => {
             d.playing = true
+            // A pause is no time in which the speaker could have begun.
+            if d.opening > 0 { d.opening = std.sys.Clock.now() }
             if d.started && d.speaker is .Some(s) { s.resume() }
         }
         .Seek(ms) => d.seek(ms, ring)
@@ -595,6 +610,11 @@ pub fn Deck.place(d: Deck) -> u64 needs { sound.Mac } {
 
 /// One look at everything: fills, starts, notices ends. Answers how things stand.
 pub fn Deck.turn(mut d: Deck, ring: std.sync.Mutex<Ring>, errands: std.sync.Channel<ToLibrary>, told: std.sync.Channel<Told>) -> Now needs { DeckWorld } {
+    if d.calm_at > 0 && std.sys.Clock.now() >= d.calm_at {
+        d.calm_at = 0
+        if d.want.clone() is .Some(w) { d.ask(w.uri, errands) }
+        if d.next.clone() is .Some((_, u)) { d.ask(u, errands) }
+    }
     d.fill(ring, errands, told)
     let heard: u64 = 0
     let queued: u64 = 0
@@ -660,7 +680,7 @@ pub fn Deck.turn(mut d: Deck, ring: std.sync.Mutex<Ring>, errands: std.sync.Chan
 /// How long the player may sleep: the speaker holds a fifth of a second, and a third of that keeps it far from dry.
 pub fn Deck.nap(d: Deck) -> u64 needs { std.sys.Clock } {
     let t = std.sys.Clock.now()
-    let tend = std.num.min(d.tend_at, d.tend_next_at)
+    let tend = std.num.min(std.num.min(d.tend_at, d.tend_next_at), if d.calm_at > 0 { d.calm_at } else { std.u64.MAX })
     std.num.min(d.rest(), if tend > t { tend - t } else { 1_000_000 })
 }
 

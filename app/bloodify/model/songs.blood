@@ -100,12 +100,16 @@ pub struct List {
     pub name: str = ""
     pub by: str = ""
     pub by_uri: str = ""
+    /// What a playlist says of itself, or an artist's life.
     pub about: str = ""
     /// A year and a kind, for an album.
     pub note: str = ""
     pub cover: str = ""
     /// The wide picture of an artist; "" as long as nobody knows, "none" when there is none.
     pub banner: str = ""
+    /// How many heard an artist in the last month, and how often each of their songs here was played; 0 when nobody knows.
+    pub listeners: u64 = 0
+    pub plays: Vec<u64> = []
     /// The playlist has no picture of its own: `cover` is made of its songs.
     pub made: bool = false
     pub rows: Vec<Row> = []

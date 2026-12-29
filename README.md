@@ -18,11 +18,11 @@ It is written in [Blood](https://blood-lang.org), including the Spotify connecti
 
 Spotify is closing the way Bloodify gets songs, account by account. Every player built on librespot has [the same problem](https://github.com/librespot-org/librespot/issues/1649). On an account it has reached, you can sign in and see your library, but Spotify's songs don't play, even with Premium. It isn't a ban, and Spotify's own apps keep working.
 
-Bloodify finds out as you sign in, says so, and offers another way: **Settings › Spotify's player**. Songs then play through [Spotify Soloist](https://developer.spotify.com/documentation/soloist), Spotify's own small player, beside Bloodify. You set it up once:
+Bloodify finds out as you sign in, says so, and offers another way: **Settings › Soloist**. Songs then play through [Spotify Soloist](https://developer.spotify.com/documentation/soloist), a small helper from Spotify that runs in the background, while you stay in Bloodify. You set it up once:
 
 1. Make a free key on [Spotify's page](https://developer.spotify.com/dashboard/soloist) and copy it. Bloodify takes it from the clipboard as you come back, or you paste it. It stays in your Keychain.
 2. Bloodify downloads Soloist from Spotify.
-3. Choose "Bloodify" once among the devices in Spotify's app, on the same network.
+3. Choose "Bloodify" once among the devices in Spotify, in the app or the web player.
 4. Allow System Audio Recording, if you want the visualizers and the equalizer. Only Soloist is heard, and nothing is recorded.
 
 It needs Premium, takes some more memory, and Spotify may refuse single accounts there too.

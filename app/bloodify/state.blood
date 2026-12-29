@@ -132,6 +132,9 @@ pub enum Msg {
     CreditsRoll(f32)
     PaletteText(str)
     PaletteMove(bool)
+    AskedMove(bool)
+    Life
+    AskedPick
     PalettePick(u64)
     Query(str)
     Filter(str)
@@ -230,6 +233,8 @@ pub enum Dialog {
     Keys
     /// Who made a song; what is known of it is in `credits`.
     Credits
+    /// About the artist whose page is open.
+    Life
 }
 
 /// The credits of the song `uri`; no lines and no `trouble` while they are on their way.
@@ -431,6 +436,8 @@ pub struct State {
     pub query: str = ""
     /// The keyboard is in the search field, and nothing is written there yet: what was searched before shows.
     pub asking: bool = false
+    /// The one of them the arrow keys stand on.
+    pub asked: Option<u64> = .None
     pub found: Found = Found {}
     /// Searches from which something was opened, the last first.
     pub searches: Vec<str> = []

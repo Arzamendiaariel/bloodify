@@ -155,6 +155,9 @@ pub fn State.on_artist(s: State) -> bool { if s.place is .List(u) { sort_of(u) i
 pub fn State.hero_h(s: State) -> f32 { if s.on_artist() { ARTIST_HERO } else { HERO } }
 /// What stands between an artist's songs and albums: the way to more popular songs, and to the liked ones.
 pub fn State.sees_more(s: State) -> bool { s.on_artist() && s.filter.is_empty() && (if s.open_list() is .Some(l) { l.rows.len() > 5 } else { false }) }
+/// A few lines about them, at the foot of the page.
+pub const LIFE_H: f32 = 62.0 + 72.0 + 40.0
+pub fn State.sees_life(s: State) -> bool { s.on_artist() && (if s.open_list() is .Some(l) { !l.about.is_empty() } else { false }) }
 pub fn State.sees_liked(s: State) -> bool { s.on_artist() && s.liked_here > 0 }
 
 /// The credits' lines, one under the other, and the room they have.
@@ -222,6 +225,7 @@ pub fn State.page(s: State) -> Page {
             if s.sees_more() { shelves.push(SEE_H) }
             if s.sees_liked() { shelves.push(LIKED_H) }
             if s.open_list() is .Some(l) { for x in l.shelves { shelves.push(shelf_height(w, x.cards.len(), false)) } }
+            if s.sees_life() { shelves.push(LIFE_H) }
             Page { hero: s.hero_h(), head: if s.open_list() is .None { 0.0 } else if s.on_artist() { POPULAR_H } else { HEAD }, rows: s.row_count(), shelves }
         }
     }

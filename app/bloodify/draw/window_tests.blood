@@ -557,3 +557,20 @@ test "the clock ticks only where it is seen" {
     s.stage_words = true
     assert s.tick_ms(true) == 50
 }
+
+test "the arrow keys go through what was searched before, and Enter takes one" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    r.s.searches = ["pink lips", "nu delhi"]
+    let x = r.s.side_w()
+    r.turn(look, .Down { x: x + 250.0, y: 28.0 })
+    r.turn(look, .Up { x: x + 250.0, y: 28.0 })
+    assert r.s.asking && r.s.asked is .None
+    r.turn(look, .Key { key: .Down })
+    assert r.s.asked == .Some(0)
+    for _ in 0u64..3 { r.turn(look, .Key { key: .Down }) }
+    assert r.s.asked == .Some(1) && r.s.asking
+    r.turn(look, .Key { key: .Enter })
+    assert r.s.query == "nu delhi" && (r.s.place is .Search)
+}

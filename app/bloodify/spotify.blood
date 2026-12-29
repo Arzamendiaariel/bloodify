@@ -43,8 +43,8 @@ struct Desk {
     /// Whether it is still to be found out if this account gets song keys: the songs asked for, how many Spotify refused, and
     /// since when an answer is due.
     trying: bool = false
-    /// The wide pictures of artists.
-    banners: Map<str, str> = Map.new()
+    /// What was read about artists.
+    overviews: Map<str, librespot.Overview> = Map.new()
     tried: Vec<str> = []
     refusals: u64 = 0
     try_since: u64 = 0
@@ -306,17 +306,18 @@ priv fn Desk.try_keys(mut d: Desk, mut s: librespot.Session, news: std.sync.Chan
     } }
 }
 
-/// What to do next: songs for the player first, then changes and questions in their order. Of several searches only the last.
+/// Of several such questions only the last still matters: the others are of a search or a song that was left.
+fn only_last(x: ToLibrary) -> u64 { match x { .Ask(.Find { .. }) => 1, .Ask(.Words(_)) => 2, .Ask(.Credits(_)) => 3, _ => 0 } }
+
+/// What to do next: songs for the player first, then changes and questions in their order.
 priv fn Desk.pick(mut d: Desk) -> Option<ToLibrary> {
     if d.pending.is_empty() { return .None }
-    let last_find: Option<u64> = .None
-    for i in 0..d.pending.len() { if d.pending[i] is .Ask(.Find { .. }) { last_find = .Some(i) } }
-    let i: u64 = 0
-    while i < d.pending.len() {
-        if d.pending[i] is .Ask(.Find { .. }) && last_find != .Some(i) {
-            let _ = (try d.pending.remove(i)).ok() ?? return .None
-            if last_find is .Some(k) { last_find = .Some(k - 1) }
-        } else { i += 1 }
+    let seen: [bool; 4] = [false; 4]
+    let i = d.pending.len()
+    while i > 0 {
+        i -= 1
+        let k = only_last(d.pending[i])
+        if k > 0 && seen[k] { let _ = (try d.pending.remove(i)).ok() ?? return .None } else { seen[k] = true }
     }
     let at = d.pending.find_index({ x => x is .Errand(_) || x is .Quit }) ?? 0
     let x = (try d.pending.remove(at)).ok() ?? return .None
@@ -327,11 +328,11 @@ priv fn Desk.run(mut d: Desk, mut s: librespot.Session, e: Errand, deck: std.syn
     match e {
         .Open(uri) => {
             let out: ToPlayer = try { .Opened { uri: uri.clone(), song: s.song(librespot.Uri.parse(uri)?)? } } catch { x => {
-                if x is .KeyRefused && !s.gave_keys() && !d.tried.contains(uri) {
+                if x is .KeyRefused && s.account_refused() && !d.tried.contains(uri) {
                     d.tried.push(uri.clone())
                     d.refusals += 1
                 }
-                let refused: Refused = if x is .KeyRefused { if s.gave_keys() { .Now } else { .Account } } else { .No }
+                let refused: Refused = if x is .KeyRefused { if s.account_refused() { .Account } else { .Now } } else { .No }
                 .NotOpened { uri: uri.clone(), why: say_error(x), passing: x.is_passing(), refused }
             } }
             let _ = deck.try_send(out)
@@ -816,9 +817,13 @@ priv fn Desk.list(mut d: Desk, mut s: librespot.Session, uri: str, news: std.syn
             let l = List { uri: uri.clone(), name: a.name.clone(), cover: best_cover(a.covers) }
             let shelves: Vec<Shelf> = []
             d.show(mut s, l.clone(), rows, news)?
-            // One picture an artist, for as long as Bloodify runs.
-            l.banner = d.banners.get_cloned(uri) ?? s.banner(u)
-            if l.banner.is_empty() { l.banner = "none" } else { d.banners.insert(uri.clone(), l.banner.clone()) }
+            // Read once an artist, for as long as Bloodify runs.
+            let o = d.overviews.get_cloned(uri) ?? s.overview(u)
+            if o != (librespot.Overview {}) { d.overviews.insert(uri.clone(), o.clone()) }
+            l.banner = if o.banner.is_empty() { "none" } else { o.banner.clone() }
+            l.listeners = o.listeners
+            l.about = o.bio.clone()
+            for r in rows { l.plays.push(if o.plays.find_index({ p => p.0 == r.uri }) is .Some(i) { o.plays[i].1 } else { 0 }) }
             d.show(mut s, l.clone(), rows, news)?
             for (name, us) in [("Albums", a.albums), ("Singles and EPs", a.singles), ("Appears on", a.appears_on)] {
                 let cards = Desk.album_cards(mut s, us, ON_PAGE)
