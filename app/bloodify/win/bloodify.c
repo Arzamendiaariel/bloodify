@@ -37,15 +37,18 @@ void vd_fit(void);
 #define LET_GO(x) do { if (x) { (x)->lpVtbl->Release(x); (x) = NULL; } } while (0)
 
 static _Atomic uint64_t g_host = 0;
-static _Atomic bool g_visible = true, g_pending = false, g_pulled = false;
+#define ART_TIMER 0xB100E
+static void retry_art(void);
+static _Atomic bool g_visible = true, g_pulled = false, g_quitting;
 static HWND g_window;
 
-// One wake at a time is enough: the window looks at everything when it comes round.
+// Coalesce in the UI queue, on the receiving thread. A producer cannot say whether it has begun draining.
 void bl_wake(void) {
     uint64_t h = atomic_load(&g_host);
-    if (h && !atomic_exchange(&g_pending, true)) blood_ui_post_event(h, 0x5001, 0, 0, 0);
+    if (h && !atomic_load(&g_quitting)) blood_ui_post_event(h, 0x5001, 0, 0, 0);
 }
-void bl_awake(void) { atomic_store(&g_pending, false); }
+void bl_awake(void) {}
+void bl_quitting(void) { atomic_store(&g_quitting, true); }
 void bl_host(uint64_t host) { atomic_store(&g_host, host); }
 int32_t bl_visible(void) { return atomic_load(&g_visible); }
 
@@ -145,6 +148,8 @@ static HICON g_thumb_icons[4];
 static HWND g_thumb_window;
 static int32_t g_thumb_state;
 static int32_t g_thumb_playing = -1;
+static UINT g_taskbar_created;
+static SRWLOCK g_thumb_lock = SRWLOCK_INIT;
 
 // Whether the taskbar's hover pictures are light, so the symbols on them must be dark.
 static int taskbar_is_light(void) {
@@ -212,52 +217,79 @@ static HICON glyph_icon(wchar_t glyph, int side, COLORREF ink) {
     return icon;
 }
 
-// Shows the Play or Pause symbol on the middle button, for the state the song is in (1 playing).
-static void taskbar_show_playing(int32_t state) {
-    if (!g_taskbar || !g_thumb_window) return;
-    int32_t playing = state == 1 ? 1 : 0;
-    if (playing == g_thumb_playing) return;
-    g_thumb_playing = playing;
+static void taskbar_playing_it(HWND window, int32_t state) {
+    if (!g_taskbar || !window) return;
     THUMBBUTTON b;
     memset(&b, 0, sizeof b);
     b.iId = THUMB_TOGGLE;
-    b.hIcon = g_thumb_icons[playing ? GLYPH_PAUSE : GLYPH_PLAY];
+    b.hIcon = g_thumb_icons[state ? GLYPH_PAUSE : GLYPH_PLAY];
     b.dwMask = THB_ICON | THB_TOOLTIP;
     b.dwFlags = THBF_ENABLED;
-    wcscpy_s(b.szTip, ARRAYSIZE(b.szTip), playing ? L"Pause" : L"Play");
-    g_taskbar->lpVtbl->ThumbBarUpdateButtons(g_taskbar, g_thumb_window, 1, &b);
+    wcscpy_s(b.szTip, ARRAYSIZE(b.szTip), state ? L"Pause" : L"Play");
+    if (SUCCEEDED(g_taskbar->lpVtbl->ThumbBarUpdateButtons(g_taskbar, window, 1, &b))) g_thumb_playing = state;
 }
 
-static void setup_taskbar(HWND h) {
-    if (g_taskbar) return;
-    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+// Shows the Play or Pause symbol on the middle button, for the state the song is in (1 playing).
+static void taskbar_show_playing(int32_t state) {
+    AcquireSRWLockExclusive(&g_thumb_lock);
+    int32_t playing = state == 1 ? 1 : 0;
+    if (g_thumb_playing != playing) taskbar_playing_it(g_thumb_window, playing);
+    ReleaseSRWLockExclusive(&g_thumb_lock);
+}
+
+// A notification arrives again when Explorer starts afresh or the taskbar's ink changes.
+static void setup_taskbar(HWND h, bool fresh) {
+    if (!h) return;
+    if (!g_taskbar) {
+        CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        if (FAILED(CoCreateInstance(&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskbarList3, (void **)&g_taskbar)) || !g_taskbar || FAILED(g_taskbar->lpVtbl->HrInit(g_taskbar))) {
+            LET_GO(g_taskbar);
+            return;
+        }
+    }
     // The taskbar wants its buttons' icons at the large icon size and scales them itself.
     int side = (int)(32.0 * GetDpiForWindow(h) / 96.0 + 0.5);
     if (side < 16) side = 16;
     if (side > 128) side = 128;
     COLORREF ink = taskbar_is_light() ? RGB(0x1a, 0x1a, 0x1a) : RGB(0xff, 0xff, 0xff);
     static const wchar_t glyphs[4] = { 0xE892, 0xE768, 0xE769, 0xE893 };
-    for (int i = 0; i < 4; i++) g_thumb_icons[i] = glyph_icon(glyphs[i], side, ink);
-    if (SUCCEEDED(CoCreateInstance(&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskbarList3, (void **)&g_taskbar)) && g_taskbar) {
-        if (SUCCEEDED(g_taskbar->lpVtbl->HrInit(g_taskbar))) {
-            static const struct { UINT id; UINT glyph; const wchar_t *tip; } defs[3] = {
-                { THUMB_PREV, GLYPH_PREV, L"Previous" },
-                { THUMB_TOGGLE, GLYPH_PLAY, L"Play" },
-                { THUMB_NEXT, GLYPH_NEXT, L"Next" },
-            };
-            THUMBBUTTON bs[3];
-            memset(bs, 0, sizeof bs);
-            for (int i = 0; i < 3; i++) {
-                bs[i].dwMask = THB_ICON | THB_TOOLTIP | THB_FLAGS;
-                bs[i].iId = defs[i].id;
-                bs[i].hIcon = g_thumb_icons[defs[i].glyph];
-                wcscpy_s(bs[i].szTip, ARRAYSIZE(bs[i].szTip), defs[i].tip);
-                bs[i].dwFlags = THBF_ENABLED;
-            }
-            if (SUCCEEDED(g_taskbar->lpVtbl->ThumbBarAddButtons(g_taskbar, h, 3, bs))) g_thumb_window = h;
-        }
+    HICON icons[4] = { NULL };
+    for (int i = 0; i < 4; i++) icons[i] = glyph_icon(glyphs[i], side, ink);
+    static const struct { UINT id; UINT glyph; const wchar_t *tip; } defs[3] = {
+        { THUMB_PREV, GLYPH_PREV, L"Previous" },
+        { THUMB_TOGGLE, GLYPH_PLAY, L"Play" },
+        { THUMB_NEXT, GLYPH_NEXT, L"Next" },
+    };
+    THUMBBUTTON bs[3];
+    memset(bs, 0, sizeof bs);
+    for (int i = 0; i < 3; i++) {
+        bs[i].dwMask = THB_ICON | THB_TOOLTIP | THB_FLAGS;
+        bs[i].iId = defs[i].id;
+        bs[i].hIcon = icons[defs[i].glyph];
+        wcscpy_s(bs[i].szTip, ARRAYSIZE(bs[i].szTip), defs[i].tip);
+        bs[i].dwFlags = THBF_ENABLED;
     }
-    taskbar_show_playing(g_thumb_state);
+    AcquireSRWLockExclusive(&g_thumb_lock);
+    HRESULT made = E_FAIL;
+    if (fresh && g_taskbar) {
+        made = g_taskbar->lpVtbl->ThumbBarAddButtons(g_taskbar, h, 3, bs);
+    } else if (g_thumb_window == h && g_taskbar) {
+        for (int i = 0; i < 3; i++) bs[i].dwMask = THB_ICON;
+        made = g_taskbar->lpVtbl->ThumbBarUpdateButtons(g_taskbar, h, 3, bs);
+    }
+    HICON old[4] = { NULL };
+    if (SUCCEEDED(made)) {
+        memcpy(old, g_thumb_icons, sizeof old);
+        memcpy(g_thumb_icons, icons, sizeof icons);
+        g_thumb_window = h;
+        taskbar_playing_it(h, g_thumb_state == 1 ? 1 : 0);
+    }
+    ReleaseSRWLockExclusive(&g_thumb_lock);
+    // Shell keeps references once installed, but not while adding buttons.
+    for (int i = 0; i < 4; i++) {
+        if (old[i]) DestroyIcon(old[i]);
+        if (FAILED(made) && icons[i]) DestroyIcon(icons[i]);
+    }
 }
 
 // ---- Windows' own panel of what plays, and the media keys, which reach us through it
@@ -296,6 +328,36 @@ __declspec(selectany) extern const GUID IID_IDXGIFactory6 = { 0xc1b6694f, 0xff09
 static Controls *g_controls;
 static Controls2 *g_place; // the song's place; NULL where Windows has none
 static IStream *g_art;
+static uint64_t g_art_gen = 0, g_art_published = 0;
+static SRWLOCK g_art_lock = SRWLOCK_INIT;
+static SRWLOCK g_now_lock = SRWLOCK_INIT;
+static uint8_t *last_name, *last_by, *last_album;
+static size_t last_nn, last_bn, last_an;
+static int32_t last_state;
+static bool last_valid;
+static bool art_pending(void) {
+    AcquireSRWLockExclusive(&g_art_lock);
+    bool pending = g_art_gen != g_art_published;
+    ReleaseSRWLockExclusive(&g_art_lock);
+    return pending;
+}
+
+static void remember_now(const uint8_t *name, size_t nn, const uint8_t *by, size_t bn, const uint8_t *album, size_t an) {
+    uint8_t *n = malloc(nn), *b = malloc(bn), *a = malloc(an);
+    if ((nn && !n) || (bn && !b) || (an && !a)) {
+        free(n); free(b); free(a);
+        last_valid = false;
+        return;
+    }
+    if (nn) memcpy(n, name, nn);
+    if (bn) memcpy(b, by, bn);
+    if (an) memcpy(a, album, an);
+    free(last_name); free(last_by); free(last_album);
+    last_name = n; last_nn = nn;
+    last_by = b; last_bn = bn;
+    last_album = a; last_an = an;
+    last_valid = true;
+}
 
 static HRESULT STDMETHODCALLTYPE handler_ask(Handler *h, REFIID id, void **out) {
     bool ours = IsEqualGUID(id, &IID_IUnknown) || IsEqualGUID(id, &id_handler) || IsEqualGUID(id, &id_agile);
@@ -365,16 +427,49 @@ static void put(void *m, Put f, const uint8_t *p, size_t n) {
     WindowsDeleteString(s);
     free(w);
 }
-static void put_art(Panel *p) {
+static bool put_art(Panel *p, uint64_t *generation) {
+    AcquireSRWLockExclusive(&g_art_lock);
+    if (g_art_published == g_art_gen) {
+        ReleaseSRWLockExclusive(&g_art_lock);
+        return false;
+    }
     Pictures *all = NULL;
     Stream *s = NULL;
     Picture *made = NULL;
-    if (g_art && SUCCEEDED(factory(L"Windows.Storage.Streams.RandomAccessStreamReference", &id_pictures, (void **)&all)) &&
-        SUCCEEDED(CreateRandomAccessStreamOverStream(g_art, 0, &id_stream, (void **)&s))) all->lpVtbl->CreateFromStream(all, s, &made);
-    p->lpVtbl->put_Thumbnail(p, made);
+    IStream *held = NULL;
+    // The publisher swaps the stream later. Keep this use alive, and this generation distinct.
+    if (g_art) { held = g_art; held->lpVtbl->AddRef(held); }
+    HRESULT made_stream = held ? CreateRandomAccessStreamOverStream(held, 0, &id_stream, (void **)&s) : S_OK;
+    HRESULT created = g_art ? E_FAIL : S_OK;
+    if (g_art && SUCCEEDED(factory(L"Windows.Storage.Streams.RandomAccessStreamReference", &id_pictures, (void **)&all)) && SUCCEEDED(made_stream)) created = all->lpVtbl->CreateFromStream(all, s, &made);
+    HRESULT put = E_FAIL;
+    // Keep the prior display when a valid new picture cannot be made; permit an intentional clear.
+    // E_NOTIMPL remains a permanent no-cover case rather than retrying on every metadata update.
+    if (SUCCEEDED(created) || made_stream == E_NOTIMPL) put = p->lpVtbl->put_Thumbnail(p, made);
+    bool ready = SUCCEEDED(put);
+    if (ready) *generation = g_art_gen;
     LET_GO(made);
     LET_GO(s);
     LET_GO(all);
+    LET_GO(held);
+    ReleaseSRWLockExclusive(&g_art_lock);
+    return ready;
+}
+static void retry_art(void) {
+    if (!g_window) return;
+    AcquireSRWLockExclusive(&g_art_lock);
+    bool pending = g_art_gen != g_art_published;
+    ReleaseSRWLockExclusive(&g_art_lock);
+    if (pending && last_valid && last_state && g_controls) SetTimer(g_window, ART_TIMER, 1000, NULL);
+    else KillTimer(g_window, ART_TIMER);
+}
+
+static void published_art(uint64_t generation) {
+    AcquireSRWLockExclusive(&g_art_lock);
+    bool published = g_art_gen == generation;
+    if (published) g_art_published = generation;
+    ReleaseSRWLockExclusive(&g_art_lock);
+    if (published) KillTimer(g_window, ART_TIMER);
 }
 // Windows counts on from here by itself while the song plays.
 static void put_place(double length, double at) {
@@ -396,16 +491,20 @@ static void put_place(double length, double at) {
     LET_GO(t);
     LET_GO(made);
 }
-void bl_now(const uint8_t *name, size_t nn, const uint8_t *by, size_t bn, const uint8_t *album, size_t an, double length, double at, int32_t state) {
+static void use_now(const uint8_t *name, size_t nn, const uint8_t *by, size_t bn, const uint8_t *album, size_t an, double length, double at, int32_t state, bool remember) {
+    if (remember && state) remember_now(name, nn, by, bn, album, an);
+    last_state = state;
     g_thumb_state = state;
     taskbar_show_playing(state);
     if (!g_controls) return;
-    put_place(length, at);
+    if (remember) put_place(length, at);
     g_controls->lpVtbl->put_IsEnabled(g_controls, state != 0);
     g_controls->lpVtbl->put_PlaybackStatus(g_controls, state == 0 ? MediaPlaybackStatus_Closed : state == 1 ? MediaPlaybackStatus_Playing : MediaPlaybackStatus_Paused);
     Panel *p = NULL;
     Music *m = NULL;
-    if (FAILED(g_controls->lpVtbl->get_DisplayUpdater(g_controls, &p))) return;
+    uint64_t art_generation = 0;
+    bool art_ready = false;
+    if (FAILED(g_controls->lpVtbl->get_DisplayUpdater(g_controls, &p))) { retry_art(); return; }
     if (state == 0) p->lpVtbl->ClearAll(p);
     else if (SUCCEEDED(p->lpVtbl->put_Type(p, MediaPlaybackType_Music)) && SUCCEEDED(p->lpVtbl->get_MusicProperties(p, &m))) {
         put(m, (Put)(void *)m->lpVtbl->put_Title, name, nn);
@@ -413,25 +512,47 @@ void bl_now(const uint8_t *name, size_t nn, const uint8_t *by, size_t bn, const 
         Music2 *more = NULL;
         if (SUCCEEDED(m->lpVtbl->QueryInterface(m, &id_music2, (void **)&more))) put(more, (Put)(void *)more->lpVtbl->put_AlbumTitle, album, an);
         LET_GO(more);
-        put_art(p);
+        art_ready = put_art(p, &art_generation);
     }
-    p->lpVtbl->Update(p);
+    HRESULT updated = p->lpVtbl->Update(p);
+    if (art_ready && SUCCEEDED(updated)) published_art(art_generation);
+    retry_art();
     LET_GO(m);
     LET_GO(p);
 }
-// The cover as a BMP in memory, the picture that needs no maker.
+static void retry_now(void) {
+    AcquireSRWLockExclusive(&g_now_lock);
+    if (art_pending() && last_valid && last_state && g_window) {
+        use_now(last_name, last_nn, last_by, last_bn, last_album, last_an, 0, 0, last_state, false);
+    }
+    ReleaseSRWLockExclusive(&g_now_lock);
+}
+void bl_now(const uint8_t *name, size_t nn, const uint8_t *by, size_t bn, const uint8_t *album, size_t an, double length, double at, int32_t state) {
+    AcquireSRWLockExclusive(&g_now_lock);
+    use_now(name, nn, by, bn, album, an, length, at, state, true);
+    ReleaseSRWLockExclusive(&g_now_lock);
+}
+
 void bl_art(const uint8_t *rgba, size_t n, uint32_t side) {
+    IStream *art = NULL;
+    if (side && n == (size_t)side * side * 4) {
+        BITMAPFILEHEADER f = { .bfType = 0x4D42, .bfSize = (DWORD)(54 + n), .bfOffBits = 54 };
+        BITMAPINFOHEADER i = { .biSize = 40, .biWidth = (LONG)side, .biHeight = -(LONG)side, .biPlanes = 1, .biBitCount = 32 };
+        uint8_t *b = malloc(54 + n);
+        if (b) {
+            memcpy(b, &f, 14);
+            memcpy(b + 14, &i, 40);
+            for (size_t k = 0; k < n; k += 4) { b[54 + k] = rgba[k + 2]; b[55 + k] = rgba[k + 1]; b[56 + k] = rgba[k]; b[57 + k] = 255; }
+            art = SHCreateMemStream(b, (UINT)(54 + n));
+            free(b);
+        }
+    }
+    AcquireSRWLockExclusive(&g_art_lock);
     LET_GO(g_art);
-    if (!side || n != (size_t)side * side * 4) return;
-    BITMAPFILEHEADER f = { .bfType = 0x4D42, .bfSize = (DWORD)(54 + n), .bfOffBits = 54 };
-    BITMAPINFOHEADER i = { .biSize = 40, .biWidth = (LONG)side, .biHeight = -(LONG)side, .biPlanes = 1, .biBitCount = 32 };
-    uint8_t *b = malloc(54 + n);
-    if (!b) return;
-    memcpy(b, &f, 14);
-    memcpy(b + 14, &i, 40);
-    for (size_t k = 0; k < n; k += 4) { b[54 + k] = rgba[k + 2]; b[55 + k] = rgba[k + 1]; b[56 + k] = rgba[k]; b[57 + k] = 255; }
-    g_art = SHCreateMemStream(b, (UINT)(54 + n));
-    free(b);
+    g_art = art;
+    g_art_gen++;
+    if (g_art_gen == 0) { g_art_gen = 1; g_art_published = 0; }
+    ReleaseSRWLockExclusive(&g_art_lock);
 }
 
 // ---- the window
@@ -489,8 +610,17 @@ static LRESULT CALLBACK beside(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR id, 
         UINT id = (UINT)LOWORD(a);
         if (id == THUMB_TOGGLE || id == THUMB_NEXT || id == THUMB_PREV) { say((int32_t)id, 0); return 0; }
     }
+    if (m == WM_TIMER && a == ART_TIMER) { retry_now(); return 0; }
     if (m == WM_ACTIVATE && LOWORD(a) != WA_INACTIVE && g_copies) say(41, 0);
-    if (m == WM_DESTROY) { keep_place(); g_window = NULL; }
+    if (m && m == g_taskbar_created) setup_taskbar(w, true);
+    if (m == WM_SETTINGCHANGE && !a && b && wcscmp((const wchar_t *)b, L"ImmersiveColorSet") == 0) setup_taskbar(w, false);
+    if (m == WM_NCDESTROY) {
+        KillTimer(w, ART_TIMER);
+        AcquireSRWLockExclusive(&g_thumb_lock);
+        g_thumb_window = NULL;
+        ReleaseSRWLockExclusive(&g_thumb_lock);
+    }
+    if (m == WM_DESTROY) { bl_quitting(); KillTimer(w, WAKE_TIMER); atomic_store(&g_host, 0); keep_place(); g_window = NULL; }
     if (m == WM_SIZE && atomic_exchange(&g_visible, a != SIZE_MINIMIZED) != (a != SIZE_MINIMIZED)) bl_wake();
     if (m == WM_SIZE && a != SIZE_MINIMIZED) vd_fit();
     if (m == WM_ENTERSIZEMOVE || m == WM_EXITSIZEMOVE) { atomic_store(&g_pulled, m == WM_ENTERSIZEMOVE); bl_wake(); }
@@ -503,6 +633,7 @@ int32_t bl_setup(uint64_t host) {
     g_window = ui_win_hwnd_for_host(host);
     if (!g_window) return 0;
     SetWindowSubclass(g_window, beside, 1, 0);
+    g_taskbar_created = RegisterWindowMessageW(L"TaskbarButtonCreated");
     // The title bar and taskbar's hover both need an icon. Use the program's own resource rather than rely on the loose
     // icon.ico beside a packaged copy, which a directly-run build does not have.
     for (int little = 1; little >= 0; little--) {
@@ -512,7 +643,9 @@ int32_t bl_setup(uint64_t host) {
     }
     take_place();
     vd_window(g_window);
-    setup_taskbar(g_window);
+    // The window is shown before this runs, so Explorer's first notification can already be gone.
+    // Add the buttons now; a later notification adds them again after Explorer starts afresh.
+    setup_taskbar(g_window, true);
     take_media_keys();
     return 1;
 }
@@ -698,5 +831,5 @@ double bl_cpu(void) {
 }
 // Memory that was freed but kept for later goes back to Windows.
 void bl_give_back(void) { HeapCompact(GetProcessHeap(), 0); }
-// Everything is saved: the threads that wait for the network need not be waited for.
-void bl_leave(void) { keep_place(); TerminateProcess(GetCurrentProcess(), 0); }
+// End the window loop; ordinary thread teardown follows it.
+void bl_leave(void) { keep_place(); bl_quitting(); }
