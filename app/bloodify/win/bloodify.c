@@ -139,6 +139,11 @@ typedef __x_ABI_CWindows_CMedia_CISystemMediaTransportControlsDisplayUpdater Pan
 typedef __x_ABI_CWindows_CMedia_CIMusicDisplayProperties Music;
 typedef __x_ABI_CWindows_CMedia_CIMusicDisplayProperties2 Music2;
 typedef __x_ABI_CWindows_CMedia_CISystemMediaTransportControlsButtonPressedEventArgs Pressed;
+typedef __x_ABI_CWindows_CMedia_CISystemMediaTransportControls2 Controls2;
+typedef __x_ABI_CWindows_CMedia_CISystemMediaTransportControlsTimelineProperties Timeline;
+typedef __x_ABI_CWindows_CMedia_CIPlaybackPositionChangeRequestedEventArgs Sought;
+typedef __FITypedEventHandler_2_Windows__CMedia__CSystemMediaTransportControls_Windows__CMedia__CPlaybackPositionChangeRequestedEventArgs Seeker;
+typedef __FITypedEventHandler_2_Windows__CMedia__CSystemMediaTransportControls_Windows__CMedia__CPlaybackPositionChangeRequestedEventArgsVtbl SeekerTable;
 typedef __x_ABI_CWindows_CStorage_CStreams_CIRandomAccessStream Stream;
 typedef __x_ABI_CWindows_CStorage_CStreams_CIRandomAccessStreamReference Picture;
 typedef __x_ABI_CWindows_CStorage_CStreams_CIRandomAccessStreamReferenceStatics Pictures;
@@ -148,6 +153,9 @@ typedef __FITypedEventHandler_2_Windows__CMedia__CSystemMediaTransportControls_W
 static const GUID id_controls = { 0x99fa3ff4, 0x1742, 0x42a6, { 0x90, 0x2e, 0x08, 0x7d, 0x41, 0xf9, 0x65, 0xec } };
 static const GUID id_interop = { 0xddb0472d, 0xc911, 0x4a1f, { 0x86, 0xd9, 0xdc, 0x3d, 0x71, 0xa9, 0x5f, 0x5a } };
 static const GUID id_handler = { 0x0557e996, 0x7b23, 0x5bae, { 0xaa, 0x81, 0xea, 0x0d, 0x67, 0x11, 0x43, 0xa4 } };
+static const GUID id_controls2 = { 0xea98d2f6, 0x7f3c, 0x4af2, { 0xa5, 0x86, 0x72, 0x88, 0x98, 0x08, 0xef, 0xb1 } };
+static const GUID id_timeline = { 0x5125316a, 0xc3a2, 0x475b, { 0x85, 0x07, 0x93, 0x53, 0x4d, 0xc8, 0x8f, 0x15 } };
+static const GUID id_seeker = { 0x44e34f15, 0xbdc0, 0x50a7, { 0xac, 0xe4, 0x39, 0xe9, 0x1f, 0xb7, 0x53, 0xf1 } };
 static const GUID id_music2 = { 0x00368462, 0x97d3, 0x44b9, { 0xb0, 0x0f, 0x00, 0x8a, 0xfc, 0xef, 0xaf, 0x18 } };
 static const GUID id_stream = { 0x905a0fe1, 0xbc53, 0x11df, { 0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda } };
 static const GUID id_pictures = { 0x857309dc, 0x3fbf, 0x4e7d, { 0x98, 0x6f, 0xef, 0x3b, 0x1a, 0x07, 0xa9, 0x64 } };
@@ -158,6 +166,7 @@ STDAPI CreateRandomAccessStreamOverStream(IStream *stream, int options, REFIID r
 __declspec(selectany) extern const GUID IID_IDXGIFactory6 = { 0xc1b6694f, 0xff09, 0x44a9, { 0xb0, 0x3c, 0x77, 0x90, 0x0a, 0x0a, 0x1d, 0x17 } };
 
 static Controls *g_controls;
+static Controls2 *g_place; // the song's place; NULL where Windows has none
 static IStream *g_art;
 
 static HRESULT STDMETHODCALLTYPE handler_ask(Handler *h, REFIID id, void **out) {
@@ -183,6 +192,21 @@ static HRESULT STDMETHODCALLTYPE handler_go(Handler *h, Controls *c, Pressed *p)
 static HandlerTable g_table = { handler_ask, handler_count, handler_count, handler_go };
 static Handler g_handler = { &g_table };
 
+static HRESULT STDMETHODCALLTYPE seeker_ask(Seeker *h, REFIID id, void **out) {
+    bool ours = IsEqualGUID(id, &IID_IUnknown) || IsEqualGUID(id, &id_seeker) || IsEqualGUID(id, &id_agile);
+    *out = ours ? h : NULL;
+    return ours ? S_OK : E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE seeker_count(Seeker *h) { (void)h; return 1; }
+static HRESULT STDMETHODCALLTYPE seeker_go(Seeker *h, Controls *c, Sought *p) {
+    (void)h; (void)c;
+    __x_ABI_CWindows_CFoundation_CTimeSpan t;
+    if (SUCCEEDED(p->lpVtbl->get_RequestedPlaybackPosition(p, &t)) && t.Duration >= 0) say(6, (double)t.Duration / 1e7);
+    return S_OK;
+}
+static SeekerTable g_seeks = { seeker_ask, seeker_count, seeker_count, seeker_go };
+static Seeker g_seeker = { &g_seeks };
+
 static HRESULT factory(const wchar_t *name, const GUID *id, void **out) {
     HSTRING_HEADER room;
     HSTRING s;
@@ -202,6 +226,7 @@ static void take_media_keys(void) {
     g_controls->lpVtbl->put_IsPreviousEnabled(g_controls, TRUE);
     g_controls->lpVtbl->put_IsEnabled(g_controls, FALSE);
     g_controls->lpVtbl->add_ButtonPressed(g_controls, &g_handler, &t);
+    if (SUCCEEDED(g_controls->lpVtbl->QueryInterface(g_controls, &id_controls2, (void **)&g_place))) g_place->lpVtbl->add_PlaybackPositionChangeRequested(g_place, &g_seeker, &t);
 }
 
 typedef HRESULT(STDMETHODCALLTYPE *Put)(void *, HSTRING);
@@ -223,10 +248,29 @@ static void put_art(Panel *p) {
     LET_GO(s);
     LET_GO(all);
 }
-// Without the place in the song: Windows shows it only for a timeline that is told anew all the time.
+// Windows counts on from here by itself while the song plays.
+static void put_place(double length, double at) {
+    HSTRING_HEADER room;
+    HSTRING s;
+    IInspectable *made = NULL;
+    Timeline *t = NULL;
+    const wchar_t *name = L"Windows.Media.SystemMediaTransportControlsTimelineProperties";
+    if (!g_place || FAILED(WindowsCreateStringReference(name, (UINT32)wcslen(name), &room, &s)) || FAILED(RoActivateInstance(s, &made))) return;
+    if (SUCCEEDED(made->lpVtbl->QueryInterface(made, &id_timeline, (void **)&t))) {
+        __x_ABI_CWindows_CFoundation_CTimeSpan none = { 0 }, all = { (INT64)(length * 1e7) }, now = { (INT64)(fmin(at, length) * 1e7) };
+        t->lpVtbl->put_StartTime(t, none);
+        t->lpVtbl->put_MinSeekTime(t, none);
+        t->lpVtbl->put_EndTime(t, all);
+        t->lpVtbl->put_MaxSeekTime(t, all);
+        t->lpVtbl->put_Position(t, now);
+        g_place->lpVtbl->UpdateTimelineProperties(g_place, t);
+    }
+    LET_GO(t);
+    LET_GO(made);
+}
 void bl_now(const uint8_t *name, size_t nn, const uint8_t *by, size_t bn, const uint8_t *album, size_t an, double length, double at, int32_t state) {
-    (void)length; (void)at;
     if (!g_controls) return;
+    put_place(length, at);
     g_controls->lpVtbl->put_IsEnabled(g_controls, state != 0);
     g_controls->lpVtbl->put_PlaybackStatus(g_controls, state == 0 ? MediaPlaybackStatus_Closed : state == 1 ? MediaPlaybackStatus_Playing : MediaPlaybackStatus_Paused);
     Panel *p = NULL;

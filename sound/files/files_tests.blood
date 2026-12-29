@@ -103,6 +103,18 @@ test "every format gives ffmpeg's samples, and seeking finds the very same place
                 assert got == std.num.min<u64>(1000, f.length() - at)
                 for i in 0..got * 2 { moved = std.f64.max(moved, (part[i].to_f64() - ours[at * 2 + i].to_f64()).abs()) }
             }
+            // A short step back after a jump, to where the decoder had only just begun again.
+            for k in 1..40u64 {
+                let far = f.length() / 2 + k * 397
+                f.seek(0)?
+                let _ = f.read(mut part)?
+                f.seek(far)?
+                let _ = f.read(mut part)?
+                let at = far - k * 200
+                f.seek(at)?
+                let got = f.read(mut part)?
+                for i in 0..got * 2 { moved = std.f64.max(moved, (part[i].to_f64() - ours[at * 2 + i].to_f64()).abs()) }
+            }
             dbg(moved)
             // macOS's AAC decoder rounds its last bit differently now and then after a jump.
             assert moved <= (if m.format is .Aac { 0.000_001 } else { 0.0f64 })

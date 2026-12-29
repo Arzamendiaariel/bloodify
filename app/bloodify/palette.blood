@@ -31,7 +31,7 @@ fn key_on(key: str) -> str {
 }
 
 /// Words that name the computer, as they are right on this system.
-pub fn on_pc(words: str) -> str { if std.os.target() is .Windows { words.replace("Mac", "PC").replace("the Finder", "Explorer").replace("the Keychain", "this PC") } else { words.clone() } }
+pub fn on_pc(words: str) -> str { if std.os.target() is .Windows { words.replace("Mac", "PC").replace("the Finder", "Explorer").replace("the Keychain", "this PC").replace("The Keychain", "Windows") } else { words.clone() } }
 
 /// Whether Spotify's own small player can stand in for ours.
 fn State.solo_here(s: State) -> bool { !s.in_panel }

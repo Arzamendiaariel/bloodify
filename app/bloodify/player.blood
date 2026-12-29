@@ -51,6 +51,12 @@ pub struct Ring { priv data: Vec<f32>, pub end: u64 = 0, pub turn: u64 = 0 }
 pub fn Ring.new() -> Ring { Ring { data: Vec.filled(RING * 2, 0.0) } }
 const RING: u64 = 22_050
 
+/// The speaker counts from 0 again, and so does this.
+fn Ring.anew(mut r: Ring, turn: u64) {
+    r.end = 0
+    r.turn = turn
+}
+
 fn Ring.add(mut r: Ring, xs: [f32]) {
     let at = r.end % RING * 2
     for x in xs {
@@ -195,10 +201,7 @@ priv fn Deck.hush(mut d: Deck, ring: std.sync.Mutex<Ring>) needs { sound.Mac } {
     d.started = false
     d.done = false
     d.turn += 1
-    ring.with { mut r =>
-        r.end = 0
-        r.turn = d.turn
-    }
+    ring.with { mut r => r.anew(d.turn) }
 }
 
 priv fn Deck.ask(mut d: Deck, uri: str, errands: std.sync.Channel<ToLibrary>) {
@@ -716,6 +719,6 @@ pub fn say_error(e: librespot.Error) -> str {
         .KeyRefused => "Spotify wouldn't open this song just now. Try again in a few minutes"
         .Changed { what } => "$what was changed elsewhere meanwhile"
         .NotFound { what } => "Spotify doesn't have $what"
-        _ => e.message()
+        _ => on_pc(e.message())
     }
 }

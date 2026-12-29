@@ -106,10 +106,7 @@ priv fn Solo.hear(mut p: Solo, ring: std.sync.Mutex<Ring>) needs { SoloWorld } {
     if (p.tap is .None) || (p.speaker is .None) { p.unhear() }
     if p.speaker is .Some(x) { if p.on { x.resume() } }
     p.turn += 1
-    ring.with { mut r =>
-        r.end = 0
-        r.turn = p.turn
-    }
+    ring.with { mut r => r.anew(p.turn) }
     p.level()
 }
 
@@ -321,7 +318,10 @@ priv fn Solo.look(mut p: Solo, news: std.sync.Channel<News>, told: std.sync.Chan
     let (deaf, gone) = (false, false)
     let tap = std.mem.replace(mut p.tap, .None)
     if move tap is .Some(t) { if p.speaker is .Some(x) {
-        t.flow(x, mut p.eq, mut p.block)
+        if t.flow(x, mut p.eq, mut p.block) {
+            p.turn += 1
+            ring.with { mut r => r.anew(p.turn) }
+        }
         if !p.block.is_empty() { ring.with { mut r => r.add(p.block) } }
         let t_now = std.sys.Clock.now()
         if !p.begun || !p.on || p.thin { p.still = t_now }
