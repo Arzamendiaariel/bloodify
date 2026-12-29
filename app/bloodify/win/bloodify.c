@@ -132,6 +132,134 @@ void bl_folder(void) {
     if (t) CloseHandle(t); else atomic_store(&g_choosing, false);
 }
 
+// ---- the taskbar's hover buttons: previous song, play or pause, next song
+//
+// They give the same numbers as the Mac's menu bar and media keys (see mac.blood's said): 1 toggles
+// play, 2 is next, 3 is previous.
+
+enum { THUMB_TOGGLE = 1, THUMB_NEXT = 2, THUMB_PREV = 3 };
+enum { GLYPH_PREV = 0, GLYPH_PLAY = 1, GLYPH_PAUSE = 2, GLYPH_NEXT = 3 };
+
+static ITaskbarList3 *g_taskbar;
+static HICON g_thumb_icons[4];
+static HWND g_thumb_window;
+static int32_t g_thumb_state;
+static int32_t g_thumb_playing = -1;
+
+// Whether the taskbar's hover pictures are light, so the symbols on them must be dark.
+static int taskbar_is_light(void) {
+    DWORD v = 0, sz = sizeof v;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"SystemUsesLightTheme", RRF_RT_REG_DWORD, NULL, &v, &sz) == ERROR_SUCCESS) return v != 0;
+    return 0;
+}
+
+// One symbol of the Windows icon font as a 32-bit icon in the taskbar's ink.
+static HICON glyph_icon(wchar_t glyph, int side, COLORREF ink) {
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = side;
+    bi.bmiHeader.biHeight = -side;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void *bits = NULL;
+    HBITMAP bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!bmp || !bits) return NULL;
+    HDC dc = CreateCompatibleDC(NULL);
+    HFONT font = CreateFontW(-side, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe MDL2 Assets");
+    if (!dc || !font) {
+        if (font) DeleteObject(font);
+        if (dc) DeleteDC(dc);
+        DeleteObject(bmp);
+        return NULL;
+    }
+    HGDIOBJ old_font = SelectObject(dc, font);
+    HGDIOBJ old_bmp = SelectObject(dc, bmp);
+    RECT rc = { 0, 0, side, side };
+    FillRect(dc, &rc, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    DrawTextW(dc, &glyph, 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    GdiFlush();
+    // GDI alone leaves the alpha byte at zero: the lightest channel is the glyph's coverage.
+    uint8_t *p = (uint8_t *)bits;
+    size_t n = (size_t)side * (size_t)side;
+    for (size_t i = 0; i < n; i++, p += 4) {
+        uint8_t a = p[0] > p[1] ? p[0] : p[1];
+        if (p[2] > a) a = p[2];
+        p[0] = GetBValue(ink);
+        p[1] = GetGValue(ink);
+        p[2] = GetRValue(ink);
+        p[3] = a;
+    }
+    SelectObject(dc, old_font);
+    SelectObject(dc, old_bmp);
+    DeleteObject(font);
+    DeleteDC(dc);
+    HICON icon = NULL;
+    HBITMAP mask = CreateBitmap(side, side, 1, 1, NULL);
+    if (mask) {
+        ICONINFO ii;
+        memset(&ii, 0, sizeof ii);
+        ii.fIcon = TRUE;
+        ii.hbmMask = mask;
+        ii.hbmColor = bmp;
+        icon = CreateIconIndirect(&ii);
+        DeleteObject(mask);
+    }
+    DeleteObject(bmp);
+    return icon;
+}
+
+// Shows the Play or Pause symbol on the middle button, for the state the song is in (1 playing).
+static void taskbar_show_playing(int32_t state) {
+    if (!g_taskbar || !g_thumb_window) return;
+    int32_t playing = state == 1 ? 1 : 0;
+    if (playing == g_thumb_playing) return;
+    g_thumb_playing = playing;
+    THUMBBUTTON b;
+    memset(&b, 0, sizeof b);
+    b.iId = THUMB_TOGGLE;
+    b.hIcon = g_thumb_icons[playing ? GLYPH_PAUSE : GLYPH_PLAY];
+    b.dwMask = THB_ICON | THB_TOOLTIP;
+    b.dwFlags = THBF_ENABLED;
+    wcscpy_s(b.szTip, ARRAYSIZE(b.szTip), playing ? L"Pause" : L"Play");
+    g_taskbar->lpVtbl->ThumbBarUpdateButtons(g_taskbar, g_thumb_window, 1, &b);
+}
+
+static void setup_taskbar(HWND h) {
+    if (g_taskbar) return;
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    // The taskbar wants its buttons' icons at the large icon size and scales them itself.
+    int side = (int)(32.0 * GetDpiForWindow(h) / 96.0 + 0.5);
+    if (side < 16) side = 16;
+    if (side > 128) side = 128;
+    COLORREF ink = taskbar_is_light() ? RGB(0x1a, 0x1a, 0x1a) : RGB(0xff, 0xff, 0xff);
+    static const wchar_t glyphs[4] = { 0xE892, 0xE768, 0xE769, 0xE893 };
+    for (int i = 0; i < 4; i++) g_thumb_icons[i] = glyph_icon(glyphs[i], side, ink);
+    if (SUCCEEDED(CoCreateInstance(&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskbarList3, (void **)&g_taskbar)) && g_taskbar) {
+        if (SUCCEEDED(g_taskbar->lpVtbl->HrInit(g_taskbar))) {
+            static const struct { UINT id; UINT glyph; const wchar_t *tip; } defs[3] = {
+                { THUMB_PREV, GLYPH_PREV, L"Previous" },
+                { THUMB_TOGGLE, GLYPH_PLAY, L"Play" },
+                { THUMB_NEXT, GLYPH_NEXT, L"Next" },
+            };
+            THUMBBUTTON bs[3];
+            memset(bs, 0, sizeof bs);
+            for (int i = 0; i < 3; i++) {
+                bs[i].dwMask = THB_ICON | THB_TOOLTIP | THB_FLAGS;
+                bs[i].iId = defs[i].id;
+                bs[i].hIcon = g_thumb_icons[defs[i].glyph];
+                wcscpy_s(bs[i].szTip, ARRAYSIZE(bs[i].szTip), defs[i].tip);
+                bs[i].dwFlags = THBF_ENABLED;
+            }
+            if (SUCCEEDED(g_taskbar->lpVtbl->ThumbBarAddButtons(g_taskbar, h, 3, bs))) g_thumb_window = h;
+        }
+    }
+    taskbar_show_playing(g_thumb_state);
+}
+
 // ---- Windows' own panel of what plays, and the media keys, which reach us through it
 
 typedef __x_ABI_CWindows_CMedia_CISystemMediaTransportControls Controls;
@@ -269,6 +397,8 @@ static void put_place(double length, double at) {
     LET_GO(made);
 }
 void bl_now(const uint8_t *name, size_t nn, const uint8_t *by, size_t bn, const uint8_t *album, size_t an, double length, double at, int32_t state) {
+    g_thumb_state = state;
+    taskbar_show_playing(state);
     if (!g_controls) return;
     put_place(length, at);
     g_controls->lpVtbl->put_IsEnabled(g_controls, state != 0);
@@ -355,6 +485,10 @@ static LRESULT CALLBACK beside(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR id, 
         return 0;
     }
     if (m == WM_XBUTTONDOWN) { say(GET_XBUTTON_WPARAM(a) == XBUTTON1 ? 42 : 43, 0); return TRUE; } // back and forward
+    if (m == WM_COMMAND && HIWORD(a) == THBN_CLICKED) {
+        UINT id = (UINT)LOWORD(a);
+        if (id == THUMB_TOGGLE || id == THUMB_NEXT || id == THUMB_PREV) { say((int32_t)id, 0); return 0; }
+    }
     if (m == WM_ACTIVATE && LOWORD(a) != WA_INACTIVE && g_copies) say(41, 0);
     if (m == WM_DESTROY) { keep_place(); g_window = NULL; }
     if (m == WM_SIZE && atomic_exchange(&g_visible, a != SIZE_MINIMIZED) != (a != SIZE_MINIMIZED)) bl_wake();
@@ -369,16 +503,16 @@ int32_t bl_setup(uint64_t host) {
     g_window = ui_win_hwnd_for_host(host);
     if (!g_window) return 0;
     SetWindowSubclass(g_window, beside, 1, 0);
-    wchar_t at[MAX_PATH];
-    DWORD n = GetModuleFileNameW(NULL, at, MAX_PATH);
-    wchar_t *end = n && n < MAX_PATH ? wcsrchr(at, L'\\') : NULL;
-    if (end && !wcscpy_s(end + 1, (size_t)(at + MAX_PATH - end - 1), L"icon.ico")) for (int big = 0; big < 2; big++) {
-        int side = GetSystemMetricsForDpi(big ? SM_CXICON : SM_CXSMICON, GetDpiForWindow(g_window));
-        HANDLE i = LoadImageW(NULL, at, IMAGE_ICON, side, side, LR_LOADFROMFILE);
-        if (i) SendMessageW(g_window, WM_SETICON, big ? ICON_BIG : ICON_SMALL, (LPARAM)i);
+    // The title bar and taskbar's hover both need an icon. Use the program's own resource rather than rely on the loose
+    // icon.ico beside a packaged copy, which a directly-run build does not have.
+    for (int little = 1; little >= 0; little--) {
+        int side = GetSystemMetricsForDpi(little ? SM_CXSMICON : SM_CXICON, GetDpiForWindow(g_window));
+        HICON i = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, side, side, LR_DEFAULTCOLOR);
+        if (i) SendMessageW(g_window, WM_SETICON, little ? ICON_SMALL : ICON_BIG, (LPARAM)i);
     }
     take_place();
     vd_window(g_window);
+    setup_taskbar(g_window);
     take_media_keys();
     return 1;
 }
