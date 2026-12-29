@@ -574,3 +574,31 @@ test "the arrow keys go through what was searched before, and Enter takes one" {
     r.turn(look, .Key { key: .Enter })
     assert r.s.query == "nu delhi" && (r.s.place is .Search)
 }
+
+priv fn waits(uri: str, queued: bool) -> soloist.Entry { soloist.Entry { uri: uri.clone(), name: "", by: "", ms: 0, queued } }
+
+test "what lay in Soloist's queue before our song is passed over" {
+    let line: Vec<soloist.Entry> = [waits("old", true), waits("old", true), waits("ours", true), waits("theirs", true), waits("more", false)]
+    let stale = ahead("ours", line)
+    assert left_over("old", "ours", stale) && !left_over("ours", "ours", stale) && !left_over("theirs", "ours", stale)
+    // Ours, under another address.
+    assert !left_over("ours2", "ours", stale)
+    // It tells only the first ten, and ours may not be among them.
+    assert ahead("ours", [waits("old", true), waits("more", false)]).len() == 1
+    assert ahead("", line).is_empty()
+}
+
+test "when a list is over, Play begins its last song anew" {
+    let (s, cmds) = (pretend_state(), ui.Cmds.new<Msg>())
+    on(mut s, .PlayList { uri: "spotify:playlist:p0", mixed: false }, mut cmds)
+    s.queue.mine = []
+    s.queue.repeat = .Off
+    s.queue.start("spotify:playlist:p0", "late night, red light", s.queue.context.clone(), .Some(s.queue.context.len() - 1))
+    if s.queue.now is .Some(e) { s.start_at(e, 0, mut cmds) }
+    let last = if s.song_now() is .Some(x) { x.uri.clone() } else { "" }
+    s.told(.Ended(s.playing), mut cmds)
+    assert !s.play.on && !s.play.loading
+    s.orders = []
+    on(mut s, .Toggle, mut cmds)
+    assert s.play.on && s.orders.any({ o => if o is .Play { uri, from_ms, .. } { uri == last && from_ms == 0 } else { false } })
+}

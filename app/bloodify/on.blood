@@ -646,6 +646,10 @@ fn State.skip(mut s: State, asked: bool, mut cmds: ui.Cmds<Msg>) {
         let .Some(e) = s.queue.next(asked) else {
             s.play.on = false
             s.play.loading = false
+            s.play.at_ms = 0
+            // The player knows no song any more: Play begins this one anew.
+            s.playing = 0
+            s.ready = .None
             s.orders.push(.Stop)
             return
         }
