@@ -138,7 +138,8 @@ pub fn run_app(move mode: Mode, each: (u64, State) -> bool) -> u8 needs { libres
 
         s.ended(d.state)
         // Nobody waits for the network when the person has said goodbye.
-        if !mode.quiet { MacWindow.leave() }
+        // Windows closes through its workers' normal joins so capture and speakers can clean up.
+        if !mode.quiet && !(std.os.target() is .Windows) { MacWindow.leave() }
         let _ = deck.try_send(.Quit)
         let _ = library.try_send(.Quit)
         let _ = screen.try_send(.Quit)
@@ -152,6 +153,7 @@ pub fn run_app(move mode: Mode, each: (u64, State) -> bool) -> u8 needs { libres
         let _ = t4.join()
         let _ = t7.join()
         let _ = t5.join()
+        if !mode.quiet && std.os.target() is .Windows { MacWindow.leave() }
     }
     out
 }
