@@ -906,3 +906,192 @@ test "the person's own playlist has no radio in its menu" {
     assert s.menu is .Some(m) && m.items.any({ c => c.label == "Add to your library" || c.label == "Edit details" })
     assert s.menu is .Some(m) && !m.items.any({ c => c.label == "Start a radio" })
 }
+
+/// Opens a menu on `on` as a right click does, and lets the scene show it.
+priv fn Rig.menu_on(mut r: Rig, look: Look, move at: Spot) {
+    on(mut r.s, .RightClick { on: at, x: 600.0, y: 300.0 }, mut ui.Cmds.new<Msg>())
+    r.turn(look, .Move { x: 600.0, y: 300.0 })
+}
+
+/// A letter pressed, with Alt held or not.
+priv fn Rig.letter(mut r: Rig, look: Look, c: u8, alt: bool) {
+    r.turn(look, .Key { key: .Char { ch: c.to_u32() }, mods: ui.Mods { opt: alt } })
+}
+
+/// The song a list's row holds.
+priv fn song_at(s: State, i: u64) -> u32 { if s.open_list() is .Some(l) { l.rows[i].song } else { 0 } }
+
+/// The lines of the open menu with their keys.
+priv fn menu_keys(s: State) -> Vec<(str, str)> { if s.menu is .Some(m) { [(c.label.clone(), c.keys.clone()) for c in m.items] } else { [] } }
+
+test "R on a song's menu goes to the song's radio, shuts the menu and leaves repeat alone" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let uri = r.s.lib.songs.get(song_at(r.s, 1)).uri.clone()
+    let rep = r.s.queue.repeat
+    r.menu_on(look, .Row(1))
+    assert r.s.menu is .Some(_)
+    r.letter(look, 0x72, false)
+    assert r.s.place == .List("bloodify:radio:$uri")
+    assert r.s.menu is .None && r.s.queue.repeat == rep
+}
+
+test "L, Q and P on a song's menu like it, queue it and open the adder" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let i = unliked_row(r.s)
+    let n = song_at(r.s, i)
+    // L likes it, and with the menu open on a liked song it takes the like away.
+    r.menu_on(look, .Row(i))
+    r.letter(look, 0x6c, false)
+    assert r.s.lib.liked.contains(n) && r.s.menu is .None
+    r.menu_on(look, .Row(i))
+    r.letter(look, 0x6c, false)
+    assert !r.s.lib.liked.contains(n) && r.s.menu is .None
+    // Q puts it in the queue.
+    let had = r.s.queue.mine.len()
+    r.menu_on(look, .Row(i))
+    r.letter(look, 0x71, false)
+    assert r.s.queue.mine.len() == had + 1 && r.s.menu is .None
+    // P opens the adder.
+    assert r.s.adder.is_none()
+    r.menu_on(look, .Row(i))
+    r.letter(look, 0x70, false)
+    assert r.s.adder is .Some(_)
+}
+
+test "Alt+A on a song's menu goes to the artist, and A alone does nothing" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let n = song_at(r.s, 1)
+    let _ = r.s.lib.songs.put(Song { by: "One", by_uris: ["spotify:artist:a1"], ..r.s.lib.songs.get(n).to_owned() })
+    r.menu_on(look, .Row(1))
+    let place = r.s.place.clone()
+    r.letter(look, 0x61, false)
+    assert r.s.place == place && r.s.menu is .Some(_) && r.s.adder.is_none()
+    r.letter(look, 0x61, true)
+    assert r.s.place == .List("spotify:artist:a1") && r.s.menu is .None
+}
+
+test "Alt+A on a song by several artists offers each of them and the menu stays" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let n = song_at(r.s, 1)
+    let _ = r.s.lib.songs.put(Song { by: "One, Two", by_uris: ["spotify:artist:a1", "spotify:artist:a2"], ..r.s.lib.songs.get(n).to_owned() })
+    r.menu_on(look, .Row(1))
+    let place = r.s.place.clone()
+    r.letter(look, 0x61, true)
+    assert r.s.menu is .Some(m) && m.open && [c.label.clone() for c in m.subs] == ["One", "Two"]
+    assert r.s.place == place
+}
+
+test "R on an artist's menu starts the radio, and on the person's own playlist it does nothing" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    r.menu_on(look, .Card("spotify:artist:p2"))
+    r.letter(look, 0x72, false)
+    assert r.s.place == .List("bloodify:radio:spotify:artist:p2") && r.s.menu is .None
+    r = rig(look)
+    r.menu_on(look, .Card("spotify:playlist:p0"))
+    let place = r.s.place.clone()
+    let rep = r.s.queue.repeat
+    r.letter(look, 0x72, false)
+    assert r.s.menu is .Some(_) && r.s.place == place && r.s.queue.repeat == rep
+}
+
+test "with no menu open R still turns repeat and S shuffle" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let (rep, mixed) = (r.s.queue.repeat, r.s.queue.shuffle)
+    r.letter(look, 0x72, false)
+    assert r.s.queue.repeat != rep
+    r.letter(look, 0x73, false)
+    assert r.s.queue.shuffle != mixed
+}
+
+test "S on a menu copies the link and shuts the menu" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let mixed = r.s.queue.shuffle
+    let uri = r.s.lib.songs.get(song_at(r.s, 1)).uri.clone()
+    r.menu_on(look, .Row(1))
+    r.letter(look, 0x73, false)
+    assert r.s.wishes.len() == 1 && r.s.wishes[0] is .Copy(x) && x == link_of(uri)
+    assert r.s.menu is .None && r.s.queue.shuffle == mixed
+    r.menu_on(look, .Card("spotify:artist:p2"))
+    r.letter(look, 0x73, false)
+    assert r.s.wishes.len() == 2 && r.s.wishes[1] is .Copy(x) && x == link_of("spotify:artist:p2")
+    assert r.s.menu is .None && r.s.queue.shuffle == mixed
+}
+
+test "a menu key works while the search field has the focus and leaves what is written alone" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let x = r.s.side_w()
+    r.turn(look, .Down { x: x + 250.0, y: 28.0 })
+    r.turn(look, .Up { x: x + 250.0, y: 28.0 })
+    r.turn(look, .Commit { text: "lo" })
+    // The field really had the focus: the text went into the search.
+    assert r.s.query == "lo" && r.s.place == .Search
+    r.s.found = Found { songs: [5, 6] }
+    r.turn(look, .Move { x: 600.0, y: 700.0 })
+    let uri = r.s.lib.songs.get(5).uri.clone()
+    // The scene knows no right button: the message that the row is under the pointer stands in for it, so that what it asks of the window is done.
+    r.w.input_with(mut r.s, .Move { x: 600.0, y: y_of(r.s, 0) }, { s, mut v => draw(mut v, look, s) }, { mut s, move _m, move c =>
+        on(mut s, .RightClick { on: .Row(0), x: 600.0, y: 300.0 }, mut c)
+        move c
+    })
+    r.turn(look, .Move { x: 600.0, y: 300.0 })
+    assert r.s.menu is .Some(m) && m.on == .Row(0)
+    // A letter that no line has isn't written either.
+    r.letter(look, 0x78, false)
+    r.turn(look, .Commit { text: "x" })
+    assert r.s.query == "lo" && r.s.menu is .Some(_)
+    r.letter(look, 0x72, false)
+    assert r.s.place == .List("bloodify:radio:$uri")
+    assert r.s.query == "lo"
+}
+
+test "the lines of a menu show their keys, and the rest show none" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let i = unliked_row(r.s)
+    r.menu_on(look, .Row(i))
+    let alt = if std.os.target() is .Windows { "Alt+A" } else { "⌥A" }
+    assert [p.0.clone() for p in menu_keys(r.s)] == ["Add to playlist", "Remove from this playlist", "Save to Liked Songs", "Play next", "Add to queue", "Go to song radio", "Go to artist", "Go to album", "View credits", "Copy link"]
+    assert menu_keys(r.s) == [("Add to playlist", "P"), ("Remove from this playlist", key_on("⌫")), ("Save to Liked Songs", "L"), ("Play next", ""), ("Add to queue", "Q"), ("Go to song radio", "R"), ("Go to artist", alt), ("Go to album", ""), ("View credits", ""), ("Copy link", "S")]
+    r = rig(look)
+    r.menu_on(look, .Card("spotify:artist:p2"))
+    let keys = menu_keys(r.s)
+    for (label, key) in keys {
+        let want = match label { "Add to the queue" => "Q", "Start a radio" => "R", "Copy the link" => "S", _ => "" }
+        assert key == want
+    }
+    assert keys.any({ k => k.0 == "Add to the queue" }) && keys.any({ k => k.0 == "Start a radio" }) && keys.any({ k => k.0 == "Copy the link" })
+}
+
+test "Backspace and Delete on a menu open on a row of an editable playlist remove the song" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let rows = if r.s.open_list() is .Some(l) { l.rows.len() } else { 0 }
+    assert if r.s.open_list() is .Some(l) { l.can_edit } else { false }
+    r.menu_on(look, .Row(1))
+    r.turn(look, .Key { key: .Backspace })
+    assert r.s.menu is .None
+    assert (if r.s.open_list() is .Some(l) { l.rows.len() } else { 0 }) == rows - 1
+    r = rig(look)
+    r.menu_on(look, .Row(1))
+    r.turn(look, .Key { key: .Delete })
+    assert r.s.menu is .None
+    assert (if r.s.open_list() is .Some(l) { l.rows.len() } else { 0 }) == rows - 1
+}
