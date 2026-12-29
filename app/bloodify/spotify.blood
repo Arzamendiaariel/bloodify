@@ -823,7 +823,6 @@ priv fn Desk.list(mut d: Desk, mut s: librespot.Session, uri: str, news: std.syn
             l.banner = if o.banner.is_empty() { "none" } else { o.banner.clone() }
             l.listeners = o.listeners
             l.about = o.bio.clone()
-            for r in rows { l.plays.push(if o.plays.find_index({ p => p.0 == r.uri }) is .Some(i) { o.plays[i].1 } else { 0 }) }
             d.show(mut s, l.clone(), rows, news)?
             for (name, us) in [("Albums", a.albums), ("Singles and EPs", a.singles), ("Appears on", a.appears_on)] {
                 let cards = Desk.album_cards(mut s, us, ON_PAGE)

@@ -157,7 +157,7 @@ pub fn State.kept(s: State) -> Kept {
             }
             rows.push(Row { song: n, mark: r.mark.clone(), added_ms: r.added_ms })
         }
-        k.lists.push(List { uri: l.uri.clone(), name: l.name.clone(), by: l.by.clone(), by_uri: l.by_uri.clone(), about: l.about.clone(), note: l.note.clone(), cover: l.cover.clone(), banner: l.banner.clone(), listeners: l.listeners, plays: l.plays.clone(), made: l.made, rows, total: l.total, can_edit: l.can_edit, can_rename: l.can_rename, shelves: l.shelves.clone() })
+        k.lists.push(List { uri: l.uri.clone(), name: l.name.clone(), by: l.by.clone(), by_uri: l.by_uri.clone(), about: l.about.clone(), note: l.note.clone(), cover: l.cover.clone(), banner: l.banner.clone(), listeners: l.listeners, made: l.made, rows, total: l.total, can_edit: l.can_edit, can_rename: l.can_rename, shelves: l.shelves.clone() })
     }
     k
 }

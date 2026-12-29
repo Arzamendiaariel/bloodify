@@ -221,8 +221,6 @@ pub struct Overview {
     pub listeners: u64 = 0
     /// Their life in plain text, a line for each paragraph.
     pub bio: str = ""
-    /// How often their popular songs were played.
-    pub plays: Vec<(str, u64)> = []
 }
 
 pub fn Session.overview(mut s: Session, artist: Uri) -> Overview needs { World } {
@@ -240,11 +238,6 @@ fn read_overview(v: std.json.Value) -> Overview {
             out.banner = c.url.clone()
             wide = c.width
         } }
-    }
-    let top = "data/artistUnion/discography/topTracks/items"
-    for i in 0..count_at(v, top) {
-        let n = number_at(v, "$top/$i/track/playcount")
-        if n > 0 { out.plays.push((text_at(v, "$top/$i/track/uri"), n)) }
     }
     out
 }

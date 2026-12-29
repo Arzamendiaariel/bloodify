@@ -107,9 +107,8 @@ pub struct List {
     pub cover: str = ""
     /// The wide picture of an artist; "" as long as nobody knows, "none" when there is none.
     pub banner: str = ""
-    /// How many heard an artist in the last month, and how often each of their songs here was played; 0 when nobody knows.
+    /// How many heard an artist in the last month; 0 when nobody knows.
     pub listeners: u64 = 0
-    pub plays: Vec<u64> = []
     /// The playlist has no picture of its own: `cover` is made of its songs.
     pub made: bool = false
     pub rows: Vec<Row> = []

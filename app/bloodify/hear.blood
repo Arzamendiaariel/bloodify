@@ -79,7 +79,6 @@ priv fn State.learn(mut s: State, move n: News, mut cmds: ui.Cmds<Msg>) {
             if list.banner.is_empty() && s.lib.list(uri) is .Some(o) {
                 list.banner = o.banner.clone()
                 list.listeners = o.listeners
-                if list.rows.len() == o.rows.len() && ![i for i in 0..o.rows.len()].any({ i => list.rows[i].mark != o.rows[i].mark }) { list.plays = o.plays.clone() }
                 list.about = if sort_of(uri) is .Artist { o.about.clone() } else { list.about }
             }
             s.lib.fresh(list)

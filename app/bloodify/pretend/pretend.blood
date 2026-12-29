@@ -75,7 +75,7 @@ pub fn pretend_library() -> Library {
         let popular = [Row { song: s, mark: l.songs.get(s).uri.clone() } for s in 0u32..400 if l.songs.get(s).by_uris[0] == "spotify:artist:p$k"]
         let five = popular.slice(0, std.num.min(popular.len(), 5))
         let m = five.len()
-        l.fresh(List { uri: "spotify:artist:p$k", name: BY_MADE[k].clone(), cover: pretend_cover(k * 3 + 1), listeners: 3_184_902 + k * 811_377, plays: [88_541_708 / (i + 1) + k * 1311 for i in 0..m], about: PRETEND_LIFE, rows: five, total: m, shelves: [Shelf { name: "Albums", cards: pretend_albums(k, 9) }, Shelf { name: "Singles", cards: pretend_albums(k + 11, 6) }] })
+        l.fresh(List { uri: "spotify:artist:p$k", name: BY_MADE[k].clone(), cover: pretend_cover(k * 3 + 1), listeners: 3_184_902 + k * 811_377, about: PRETEND_LIFE, rows: five, total: m, shelves: [Shelf { name: "Albums", cards: pretend_albums(k, 9) }, Shelf { name: "Singles", cards: pretend_albums(k + 11, 6) }] })
     }
     l
 }
