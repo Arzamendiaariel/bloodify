@@ -574,3 +574,157 @@ test "the arrow keys go through what was searched before, and Enter takes one" {
     r.turn(look, .Key { key: .Enter })
     assert r.s.query == "nu delhi" && (r.s.place is .Search)
 }
+
+fn answer(text: str, from: u64, n: u64) -> News {
+    .Found { text: text.clone(), from, songs: [Song { uri: "spotify:track:$text${from + i}", name: "$i" } for i in 0..n], more: true, trouble: "",
+        shelves: [Shelf { name: "Artists", cards: [Card { uri: "spotify:artist:$text${from + i}", name: "$i" } for i in 0..n] }] }
+}
+
+test "a search shows what its first letters found, keeps what it found, and goes on where one kind ends" {
+    let s = State { w: 1200.0, h: 800.0 }
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, .Query("tame"), mut cmds)
+    on(mut s, .Query("tame impala"), mut cmds)
+    s.news(answer("tame", 0, 10), mut cmds)
+    assert s.found.text == "tame" && s.found.busy && s.row_count() == 5
+    s.news(answer("tame impala", 0, 10), mut cmds)
+    assert s.found.text == "tame impala" && !s.found.busy
+    // Late, and further from what is asked.
+    s.news(answer("tame", 0, 10), mut cmds)
+    assert s.found.text == "tame impala"
+    s.asks = []
+    on(mut s, .Query("tame"), mut cmds)
+    assert s.found.text == "tame" && !s.found.busy && s.asks.is_empty()
+    on(mut s, .FindOnly("Artists"), mut cmds)
+    assert s.row_count() == 0 && s.asks.len() == 1 && s.asks[0] is .Find { from: 10, .. }
+    s.news(answer("tame", 10, 50), mut cmds)
+    assert s.found_shelf() is .Some(x) && x.cards.len() == 60 && !s.found.coming
+    s.asks = []
+    on(mut s, .Scroll(100_000.0), mut cmds)
+    assert s.asks.len() == 1 && s.asks[0] is .Find { from: 60, .. }
+    // The same again: there is no more.
+    s.news(answer("tame", 10, 50), mut cmds)
+    s.found.coming = true
+    s.news(answer("tame", 60, 0), mut cmds)
+    s.asks = []
+    on(mut s, .Scroll(100_000.0), mut cmds)
+    assert s.asks.is_empty() && !s.found.more
+    on(mut s, .FindOnly("Songs"), mut cmds)
+    assert s.row_count() == 60
+}
+
+test "two clicks on a playlist in the library play it, and leave it alone when it plays" {
+    let s = pretend_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let i = s.lib.side.find_index({ x => x.uri == "spotify:playlist:p0" }) ?? 0
+    let twice: Vec<u32> = [1, 2]
+    s.queue = Queue {}
+    s.play = Play {}
+    for clicks in twice {
+        on(mut s, .Press { on: .Side(i), x: 100.0, y: 300.0, clicks, mods: ui.Mods {} }, mut cmds)
+        on(mut s, .LetGo { x: 100.0, y: 300.0 }, mut cmds)
+        assert s.place.key() == "spotify:playlist:p0" && s.play.on == (clicks == 2)
+    }
+    assert s.queue.from == "spotify:playlist:p0"
+    let ticket = s.playing
+    for clicks in twice {
+        on(mut s, .Press { on: .Side(i), x: 100.0, y: 300.0, clicks, mods: ui.Mods {} }, mut cmds)
+        on(mut s, .LetGo { x: 100.0, y: 300.0 }, mut cmds)
+    }
+    assert s.playing == ticket && s.play.on
+}
+
+test "each list has its own shuffle, and the player's is only for what plays" {
+    let s = pretend_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let (a, b): (str, str) = ("spotify:playlist:p0", "spotify:playlist:p1")
+    s.queue = Queue {}
+    on(mut s, .ShuffleList(a.clone()), mut cmds)
+    assert !s.queue.shuffle
+    on(mut s, .PlayList { uri: a.clone(), mixed: false }, mut cmds)
+    assert s.queue.shuffle
+    // Off for now; the list keeps its setting.
+    on(mut s, .Shuffle, mut cmds)
+    assert !s.queue.shuffle && s.shuffled.contains(a)
+    on(mut s, .PlayList { uri: b.clone(), mixed: false }, mut cmds)
+    assert !s.queue.shuffle
+    on(mut s, .Shuffle, mut cmds)
+    assert s.queue.shuffle && !s.shuffled.contains(b)
+    on(mut s, .PlayList { uri: a.clone(), mixed: false }, mut cmds)
+    assert s.queue.shuffle
+    // The list that plays hears of its setting at once.
+    on(mut s, .ShuffleList(a.clone()), mut cmds)
+    assert !s.queue.shuffle && !s.shuffled.contains(a)
+    on(mut s, .ShuffleList(b.clone()), mut cmds)
+    let again = State {}
+    again.restore(s.saved())
+    assert again.shuffled.contains(b) && !again.shuffled.contains(a)
+}
+
+test "a song that is paused while it loads has all the time it needs" {
+    let (s, cmds) = (pretend_state(), ui.Cmds.new<Msg>())
+    s.play.on = true
+    s.play.loading = true
+    s.play.waited = 0
+    on(mut s, .Toggle, mut cmds)
+    s.orders = []
+    for _ in 0..40 { on(mut s, .Waited, mut cmds) }
+    assert s.orders.is_empty() && (s.halt is .None)
+    // Once it is to play it is waited for as before.
+    on(mut s, .Toggle, mut cmds)
+    for _ in 0..40 { on(mut s, .Waited, mut cmds) }
+    assert s.halt is .Some(_)
+}
+
+priv fn waits(uri: str, queued: bool) -> soloist.Entry { soloist.Entry { uri: uri.clone(), name: "", by: "", ms: 0, queued } }
+
+test "what lay in Soloist's queue before our song is passed over" {
+    let line: Vec<soloist.Entry> = [waits("old", true), waits("old", true), waits("ours", true), waits("theirs", true), waits("more", false)]
+    let stale = ahead("ours", line)
+    assert left_over("old", "ours", stale) && !left_over("ours", "ours", stale) && !left_over("theirs", "ours", stale)
+    // Ours, under another address.
+    assert !left_over("ours2", "ours", stale)
+    // It tells only the first ten, and ours may not be among them.
+    assert ahead("ours", [waits("old$i", true) for i in 0u64..10]).len() == 10
+    // A short queue without ours: it lies there under another address.
+    assert ahead("ours", [waits("ours2", true), waits("more", false)]).is_empty()
+    assert ahead("", line).is_empty()
+}
+
+test "when a list is over, Play begins its last song anew" {
+    let (s, cmds) = (pretend_state(), ui.Cmds.new<Msg>())
+    on(mut s, .PlayList { uri: "spotify:playlist:p0", mixed: false }, mut cmds)
+    s.queue.mine = []
+    s.queue.repeat = .Off
+    s.queue.start("spotify:playlist:p0", "late night, red light", s.queue.context.clone(), .Some(s.queue.context.len() - 1))
+    if s.queue.now is .Some(e) { s.start_at(e, 0, mut cmds) }
+    let last = if s.song_now() is .Some(x) { x.uri.clone() } else { "" }
+    s.told(.Ended(s.playing), mut cmds)
+    assert !s.play.on && !s.play.loading
+    s.orders = []
+    on(mut s, .Toggle, mut cmds)
+    assert s.play.on && s.orders.any({ o => if o is .Play { uri, from_ms, .. } { uri == last && from_ms == 0 } else { false } })
+}
+
+test "the panel of what plays rolls in a low window, and the cover in the bar opens the album" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    r.s.right = .Now
+    r.s.words = .Timed([Verse { ms: i * 4000, words: "Line number $i" } for i in 0u64..40])
+    r.turn(look, .Resize { width: 1280.0, height: 640.0 })
+    r.s.h = 640.0
+    r.w.invalidate()
+    let x = r.s.w - 100.0
+    r.turn(look, .Move { x, y: 200.0 })
+    let art = ui.key("window").child("all").child("up").child("right").child("now").child("art")
+    let was = if r.w.rect_of(art) is .Some(b) { b.y } else { -1.0 }
+    for n in 1u64..4 {
+        r.turn(look, .Wheel { x, y: 200.0, dy: 40.0 })
+        let is = if r.w.rect_of(art) is .Some(b) { b.y } else { 1000.0 }
+        assert was > 0.0 && (is - (was - n.to_f32() * 40.0)).abs() < 1.0
+    }
+    r.turn(look, .Down { x: 40.0, y: 640.0 - BAR_H * 0.5 + 4.0 })
+    r.turn(look, .Up { x: 40.0, y: 640.0 - BAR_H * 0.5 + 4.0 })
+    assert r.s.place == .List(r.s.lib.songs.get(r.s.play.song ?? 0).album_uri.clone())
+}

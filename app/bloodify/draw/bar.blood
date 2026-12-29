@@ -127,7 +127,10 @@ fn draw_parts(mut v: ui.View<Msg>, look: Look, s: State, side: f32) {
     v.row("parts", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { v =>
         v.row("now", ui.Box { w: px(side), gap: 14.0, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 12.0, bottom: 0.0 } }) { v =>
             if s.song_now() is .Some(song) {
-                cover(mut v, look, "c", song.cover, song.album, 56.0, 6.0)
+                v.stack("art", ui.Box { w: px(56.0), h: px(56.0) }) { v =>
+                    v.on_click(.Act(.Album))
+                    cover(mut v, look, "c", song.cover, song.album, 56.0, 6.0)
+                }
                 v.col("w", ui.Box { w: .Hug, max_w: std.f32.max(side - if s.slim() { 134.0 } else { 190.0 }, 60.0) }) { v =>
                     words_button(mut v, "t", song.name, type_of(16.0, MEDIUM, TEXT), .Act(.Album))
                     if s.play.loading && s.play.waited >= WAIT_LONG && !song.uri.starts_with("file:") {

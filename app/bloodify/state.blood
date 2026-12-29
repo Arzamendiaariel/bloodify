@@ -101,6 +101,8 @@ pub enum Msg {
     TipCold(u64)
     Mute
     Shuffle
+    /// For one list, whenever it is played; `Shuffle` is only for what plays now.
+    ShuffleList(str)
     Repeat
     Like(u32)
     LikeNow
@@ -167,7 +169,8 @@ pub enum Msg {
     PlaySong(u32)
     SearchFor(str)
     /// Shows all songs that were found, or the first ones again.
-    FoundWhole
+    /// Only this kind of what was found, "" for all.
+    FindOnly(str)
     Hush(u64)
     Line(u64)
     SignIn
@@ -290,8 +293,10 @@ pub struct Found {
     pub shelves: Vec<Shelf> = []
     pub busy: bool = false
     pub trouble: str = ""
-    /// Every song of the answer, not only the first ones.
-    pub whole: bool = false
+    /// How far of each kind Spotify was asked, whether there is more, and whether that is on its way.
+    pub to: u64 = 0
+    pub more: bool = false
+    pub coming: bool = false
 }
 
 @derive(bind.Pack)
@@ -439,6 +444,10 @@ pub struct State {
     /// The one of them the arrow keys stand on.
     pub asked: Option<u64> = .None
     pub found: Found = Found {}
+    /// The kind that the results are narrowed to, "" for all of them.
+    pub find_only: str = ""
+    /// The last searches, for whoever comes back to one.
+    pub finds: Vec<Found> = []
     /// Searches from which something was opened, the last first.
     pub searches: Vec<str> = []
     /// A list that could not be read, and why.
@@ -450,6 +459,8 @@ pub struct State {
     pub matches: Vec<u64> = []
     /// How each list is sorted, where it isn't in its own order.
     pub sorts: Map<str, Sorted> = Map.new()
+    /// The lists that are played shuffled.
+    pub shuffled: Set<str> = Set.new()
     /// The rows of the open list in that order; none while it shows its own.
     pub order: Vec<u32> = []
     pub sel: Set<str> = Set.new()
@@ -554,7 +565,8 @@ pub enum Ask {
     List(str)
     /// More of an artist's shelf than their page asks for.
     Shelf { of: str, name: str }
-    Find { text: str }
+    /// `count` of each kind, from `from` on.
+    Find { text: str, from: u64, count: u64 }
     Words(str)
     Credits(str)
     Change { ticket: u64, edit: Edit, songs: Vec<str> }
@@ -585,7 +597,7 @@ pub enum News {
     ListFailed { uri: str, why: str }
     Shelf { of: str, shelf: Shelf }
     Home { recent: Vec<Card>, shelves: Vec<Shelf> }
-    Found { text: str, songs: Vec<Song>, shelves: Vec<Shelf>, trouble: str }
+    Found { text: str, from: u64, songs: Vec<Song>, shelves: Vec<Shelf>, more: bool, trouble: str }
     Words { uri: str, words: Words }
     Credits { uri: str, lines: Vec<CreditLine>, trouble: str }
     /// The change is made. `marks` are ours and Spotify's for each new row; `made` is ours and Spotify's address of a new list.
