@@ -29,24 +29,24 @@ It needs Premium, takes some more memory, and Spotify may refuse single accounts
 
 ## Install
 
-1. Download [`Bloodify-0.2.2-arm64.dmg`](https://github.com/awesamarth/bloodify/releases/latest), open it and drag Bloodify to Applications. (There is a zip too.)
+1. Download [`Bloodify-0.2.3-arm64.dmg`](https://github.com/awesamarth/bloodify/releases/latest), open it and drag Bloodify to Applications. (There is a zip too.)
 2. Open it. macOS says that it could not verify the app: it is not notarized by Apple. Click **Done**.
 3. Open **System Settings › Privacy & Security**, scroll down to Security, and click **Open Anyway** next to Bloodify. Confirm with your password or Touch ID.
 4. Open Bloodify again and click **Sign in with Spotify**. The sign-in happens in your browser, on Spotify's own page.
 
 From then on it opens like any other app. After an update, macOS will ask for step 3 again, and once whether Bloodify may use its entry in your Keychain. Choose **Always Allow**.
 
-To check the download: `shasum -a 256 -c Bloodify-0.2.2-arm64.dmg.sha256`
+To check the download: `shasum -a 256 -c Bloodify-0.2.3-arm64.dmg.sha256`
 
 ## What it does
 
 ![A playlist](docs/playlist.jpg)
 
 - Your playlists and folders, Liked Songs, albums, artists and podcasts; Made for you
-- Search from every page
+- Search from every page, with results as you type, narrowed to songs, artists, albums, playlists or podcasts
 - Make, rename, reorder and delete playlists; add and remove songs; drag and drop; undo with ⌘Z
 - Sort a list by its column titles, and find in it
-- A queue you can reorder, shuffle, repeat, song radio
+- A queue you can reorder, repeat, song radio; shuffle for what plays, or set for a single playlist or album
 - Lyrics that follow the song, when Spotify has them; scroll through them, click a line to go there
 - A ten-band equalizer with presets
 - Songs from folders on your Mac: MP3, AAC, ALAC, FLAC, WAV, AIFF
@@ -104,8 +104,8 @@ Measured on a MacBook Air with an M4 and macOS 27, in a real window that lay hid
 | Processor while playing, without the visualizer | about 1 % of one core |
 | Scrolling 10,000 songs at 120 pictures a second | about a third of one core |
 | Sorting 10,000 songs | under 5 ms |
-| Memory, window of 1662 × 961 on a screen with one pixel to a point | 83 to 93 MB with up to 800 songs seen |
-| Memory on a Retina screen, window of 1470 × 860 | about 175 MB |
+| Memory, window of 1662 × 961 on a screen with one pixel to a point | 50 to 60 MB |
+| Memory on a Retina screen, window of 1430 × 860 | about 75 MB |
 | Size of the app | 7 MB |
 
 The visualizer needs more of everything; how much depends on the visual and the size of the window.
