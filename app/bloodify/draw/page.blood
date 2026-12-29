@@ -97,7 +97,14 @@ fn draw_main(mut v: ui.View<Msg>, look: Look, s: State) {
                 }
             }
         }
-        v.on_input { move e => list_input(e, s, .Scroll(wheel_of(e))) }
+        v.on_input { move e => match e.kind {
+            .Move if !(s.drag is .Some(_)) => {
+                let at: Option<u64> = if s.spot_at(e.rect.x + e.x, e.rect.y + e.y) is .Row(i) { .Some(i) } else { .None }
+                if at == s.lit { .Pass } else { .Send(.RowOver(at)) }
+            }
+            .Leave => if s.lit.is_none() { .Pass } else { .Send(.RowOver(.None)) }
+            _ => list_input(e, s, .Scroll(wheel_of(e)))
+        } }
         if s.drag is .Some(d) && d.live && s.target(d) is .Before { row, .. } {
             let y = page.top_of_row(row) - off
             v.col("drop", ui.Box { h: .Fill, pad: ui.Insets { left: 32.0, top: std.f32.max(y - 1.0, 0.0), right: 32.0, bottom: 0.0 } }) { v =>
@@ -352,7 +359,7 @@ fn draw_song(mut v: ui.View<Msg>, look: Look, s: State, i: u64, w: f32) {
     let playing = s.play.song == .Some(n)
     let chosen = s.sel.contains(mark)
     let id = v.id_at("song", i)
-    let hot = (!s.rolling && v.hover_within(id))
+    let hot = (!s.rolling && (s.lit == .Some(i) || v.hover_within(id)))
     let dead = !song.blocked.is_empty()
     let tight = w < 520.0
     v.row_at("song", i, ui.Box { h: px(ROW), pad: ui.Insets.xy(if tight { 8.0 } else { 20.0 }, 1.0) }) { v =>
